@@ -361,11 +361,15 @@ async function handleTokenSupply(p) {
 
   if (addrMatch) {
     const addr = addrMatch[0];
-    const [supHex, decHex] = await Promise.all([
-      rpc(cfg.rpc, 'eth_call', [{ to: addr, data: '0x18160ddd' }, 'latest']),
-      rpc(cfg.rpc, 'eth_call', [{ to: addr, data: '0x313ce567' }, 'latest']).catch(() => '0x12'),
-    ]);
-    const dec = Number(BigInt(decHex || '0x12'));
+    const knownByAddr = cfg.canonical === 'ethereum'
+      ? Object.values(ERC20_ETH).find((k) => k.addr.toLowerCase() === addr.toLowerCase())
+      : null;
+    const supHex = await rpc(cfg.rpc, 'eth_call', [{ to: addr, data: '0x18160ddd' }, 'latest']);
+    let dec = knownByAddr ? knownByAddr.dec : null;
+    if (dec === null) {
+      const decHex = await rpc(cfg.rpc, 'eth_call', [{ to: addr, data: '0x313ce567' }, 'latest']).catch(() => '0x12');
+      dec = Number(BigInt(decHex && decHex !== '0x' ? decHex : '0x12'));
+    }
     const supply = roundNum(Number(BigInt(supHex)) / 10 ** dec, 4);
     return jsonRes({
       token: addr, contract: addr, chain: cfg.canonical, decimals: dec, total_supply: supply,
