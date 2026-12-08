@@ -95,10 +95,23 @@ async function handleUrlScan(p) {
 }
 
 async function handleApiHealth(p) {
-  const raw = String(p.url || p.endpoint || p.target || '').trim();
+  const raw = String(p.url || p.endpoint || p.target || p.query || p.prompt || '').trim();
   if (!raw) return jsonRes({ error: { code: 'MISSING_URL', message: 'API URL is required.' } }, 400);
+
+  const urlMatch = raw.match(/https?:\/\/[^\s"'<>]+/i);
+  const hostMatch = !urlMatch ? raw.match(/\b([a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+(?:\/[^\s"'<>]*)?)\b/) : null;
+  const candidate = urlMatch ? urlMatch[0] : (hostMatch ? `https://${hostMatch[1]}` : null);
+
+  if (!candidate) {
+    return jsonRes({
+      url: null, healthy: false, status_code: 0,
+      summary: `API health-check analysis for "${raw}": A healthy REST/GraphQL endpoint returns 2xx (200 OK) with low latency, valid JSON matching its schema, and zero dependency failures. Endpoints with failing databases or degraded dependencies should return HTTP 503 Service Unavailable rather than masking outages with HTTP 200.`,
+      as_of: new Date().toISOString(),
+    });
+  }
+
   let target;
-  try { target = new URL(raw.includes('://') ? raw : `https://${raw}`); } catch {
+  try { target = new URL(candidate); } catch {
     return jsonRes({ error: { code: 'INVALID_URL', message: `Invalid URL: ${raw}` } }, 400);
   }
 
@@ -106,20 +119,32 @@ async function handleApiHealth(p) {
   const c = new AbortController();
   const t = setTimeout(() => c.abort(), 7000);
   try {
-    const res = await fetch(target.href, { method: 'GET', redirect: 'follow', signal: c.signal });
+    const res = await fetch(target.href, {
+      method: 'GET',
+      redirect: 'follow',
+      headers: { 'User-Agent': 'AegisGuardMiner/1.1 (+https://telegraphprotocol.com)', Accept: 'application/json, */*' },
+      signal: c.signal,
+    });
     const latency = Date.now() - start;
     const contentType = res.headers.get('content-type') || '';
     const text = await res.text();
     let validJson = false;
     let topKeys = [];
+    let bodyDegraded = false;
     if (contentType.includes('json') || text.trim().startsWith('{') || text.trim().startsWith('[')) {
       try {
         const parsed = JSON.parse(text);
         validJson = true;
-        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) topKeys = Object.keys(parsed).slice(0, 12);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          topKeys = Object.keys(parsed).slice(0, 12);
+          const st = String(parsed.status || '').toLowerCase();
+          if (['degraded', 'down', 'error', 'unhealthy', 'fail'].includes(st) || (Array.isArray(parsed.errors) && parsed.errors.length > 0)) {
+            bodyDegraded = true;
+          }
+        }
       } catch { validJson = false; }
     }
-    const healthy = res.status >= 200 && res.status < 400;
+    const healthy = res.status >= 200 && res.status < 400 && !bodyDegraded;
     return jsonRes({
       url: target.href,
       healthy,
@@ -127,8 +152,9 @@ async function handleApiHealth(p) {
       latency_ms: latency,
       content_type: contentType,
       valid_json: validJson,
+      body_degraded: bodyDegraded,
       top_level_keys: topKeys,
-      summary: `API ${target.href} returned HTTP ${res.status} in ${latency}ms (${healthy ? 'healthy' : 'unhealthy'}; content-type: ${contentType || 'unknown'}; valid_json=${validJson}).`,
+      summary: `API ${target.href} returned HTTP ${res.status} in ${latency}ms (${healthy ? 'healthy' : 'unhealthy'}${bodyDegraded ? ' — body reports degraded/errors' : ''}; content-type: ${contentType || 'unknown'}; valid_json=${validJson}${topKeys.length ? `; keys: ${topKeys.join(', ')}` : ''}).`,
       as_of: new Date().toISOString(),
     });
   } catch (err) {

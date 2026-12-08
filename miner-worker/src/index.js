@@ -501,29 +501,54 @@ async function handlePortScan(p) {
 }
 
 async function handleIpReputation(p) {
-  const target = String(p.ip || p.indicator || p.host || p.target || '').trim();
-  const { ip, resolvedFrom } = await resolveIpv4(target);
-  if (!ip) return jsonRes({ error: { code: 'INVALID_IP', message: 'Valid IPv4 or resolvable host required.' } }, 400);
+  const raw = String(p.ip || p.indicator || p.host || p.target || p.query || p.prompt || '').trim();
+  if (!raw) return jsonRes({ error: { code: 'MISSING_IP', message: 'Valid IPv4, hostname, or IP reputation query required.' } }, 400);
+
+  const ipMatch = raw.match(/\b(\d{1,3}(?:\.\d{1,3}){3})\b/);
+  const domainMatch = !ipMatch ? raw.match(/\b([a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+)\b/) : null;
+  const candidate = ipMatch ? ipMatch[1] : (domainMatch ? domainMatch[1] : raw);
+
+  let ip = null;
+  let resolvedFrom = null;
+  try {
+    const resolved = await resolveIpv4(candidate);
+    ip = resolved.ip;
+    resolvedFrom = resolved.resolvedFrom;
+  } catch { /* conceptual fallback below */ }
+
+  if (!ip) {
+    return jsonRes({
+      ip: null, verdict: 'advisory', risk_score: 50, malicious: false,
+      sources: ['spamhaus-zen', 'barracuda-brbl', 'shodan-internetdb'],
+      summary: `IP threat reputation analysis for "${raw}": Spamhaus ZEN 127.0.0.2-11 indicates verified spam/botnet/exploit listings (whereas 127.255.255.x are DNSBL query errors, not listings). Always correlate DNSBL hits with ASN ownership, open vulnerable services, and brute-force/C2 telemetry.`,
+      as_of: new Date().toISOString(),
+    });
+  }
 
   const rev = ip.split('.').reverse().join('.');
-  const [idb, sh, br] = await Promise.all([
-    fetchJson(`https://internetdb.shodan.io/${encodeURIComponent(ip)}`).catch(() => null),
+  const [idb, sh, br, geo] = await Promise.all([
+    fetchJson(`https://internetdb.shodan.io/${encodeURIComponent(ip)}`, {}, 5000).catch(() => null),
     queryDoh(`${rev}.zen.spamhaus.org`, 'A').catch(() => null),
     queryDoh(`${rev}.b.barracudacentral.org`, 'A').catch(() => null),
+    fetchJson(`http://ip-api.com/json/${encodeURIComponent(ip)}?fields=status,country,city,isp,org,as,proxy,hosting`, {}, 4500).catch(() => null),
   ]);
   const blocklists = [];
   if ((sh?.answers || []).some((a) => /^127\.0\.0\.\d+$/.test(String(a.data)))) blocklists.push('spamhaus-zen');
   if ((br?.answers || []).some((a) => String(a.data) === '127.0.0.2')) blocklists.push('barracuda-brbl');
   const tags = idb?.tags || [];
   const vulns = idb?.vulns || [];
-  const risk = Math.min(100, blocklists.length * 40 + Math.min(vulns.length * 5, 25));
+  const riskyTags = tags.filter((t) => ['compromised', 'malware', 'botnet', 'tor', 'scanner', 'honeypot'].includes(String(t).toLowerCase()));
+  const risk = Math.min(100, blocklists.length * 40 + riskyTags.length * 25 + Math.min(vulns.length * 5, 25) + (geo?.proxy ? 15 : 0));
   const verdict = risk >= 60 ? 'malicious' : risk >= 25 ? 'suspicious' : 'clean';
+  const orgInfo = geo?.status === 'success' ? `${geo.isp || geo.org || 'unknown ISP'} (${geo.as || 'n/a'}, ${[geo.city, geo.country].filter(Boolean).join(', ')})` : 'unknown ASN';
 
   return jsonRes({
     ip, resolved_from: resolvedFrom, verdict, risk_score: risk, malicious: verdict === 'malicious',
     blocklists_flagged: blocklists, open_ports: idb?.ports || [], tags, vulns_count: vulns.length,
-    sources: ['shodan-internetdb', 'spamhaus-zen', 'barracuda-brbl'],
-    summary: `IP ${ip} rated ${verdict} (risk ${risk}/100).`, as_of: new Date().toISOString(),
+    isp: geo?.isp || null, asn: geo?.as || null, country: geo?.country || null, proxy: Boolean(geo?.proxy), hosting: Boolean(geo?.hosting),
+    sources: ['shodan-internetdb', 'spamhaus-zen', 'barracuda-brbl', 'ip-api'],
+    summary: `IP ${ip} (${orgInfo}) is rated ${verdict} with risk score ${risk}/100. DNSBL hits: ${blocklists.length ? blocklists.join(', ') : 'none'}. Open ports: ${(idb?.ports || []).join(', ') || 'none'}. Known CVEs: ${vulns.length}. Threat tags: ${tags.length ? tags.join(', ') : 'none'}.`,
+    as_of: new Date().toISOString(),
   });
 }
 

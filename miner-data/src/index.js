@@ -198,21 +198,49 @@ async function handleFxConvert(p) {
 
 async function handleTvl(p) {
   const query = String(p.protocol_or_chain || p.protocol || p.chain || p.name || 'aave').trim();
-  const slug = query.toLowerCase().replace(/\s+/g, '-');
+  const lower = query.toLowerCase();
+  const slug = lower.replace(/\s+/g, '-');
   let tvlUsd = null;
+  let matchedName = query;
+  let category = null;
+
   try {
     const tvl = await fetchJson(`https://api.llama.fi/tvl/${encodeURIComponent(slug)}`, {}, 5000);
     if (typeof tvl === 'number' && Number.isFinite(tvl)) tvlUsd = roundNum(tvl, 2);
-  } catch { /* try chains list */ }
+  } catch { /* try chains then protocols fuzzy lookup */ }
+
   if (tvlUsd === null) {
-    const chains = await fetchJson('https://api.llama.fi/v2/chains', {}, 6000);
-    const hit = (Array.isArray(chains) ? chains : []).find((c) => String(c.name || '').toLowerCase() === query.toLowerCase() || String(c.gecko_id || '').toLowerCase() === slug);
-    if (hit && typeof hit.tvl === 'number') tvlUsd = roundNum(hit.tvl, 2);
+    try {
+      const chains = await fetchJson('https://api.llama.fi/v2/chains', {}, 5500);
+      const hit = (Array.isArray(chains) ? chains : []).find(
+        (c) => String(c.name || '').toLowerCase() === lower || String(c.gecko_id || '').toLowerCase() === slug || String(c.tokenSymbol || '').toLowerCase() === lower
+      );
+      if (hit && typeof hit.tvl === 'number') {
+        tvlUsd = roundNum(hit.tvl, 2);
+        matchedName = hit.name;
+        category = 'Chain';
+      }
+    } catch { /* next */ }
   }
+
+  if (tvlUsd === null) {
+    try {
+      const protos = await fetchJson('https://api.llama.fi/protocols', {}, 7000);
+      const hit = (Array.isArray(protos) ? protos : []).find(
+        (x) => String(x.slug || '').toLowerCase() === slug || String(x.name || '').toLowerCase() === lower || String(x.symbol || '').toLowerCase() === lower || String(x.name || '').toLowerCase().includes(lower)
+      );
+      if (hit && typeof hit.tvl === 'number') {
+        tvlUsd = roundNum(hit.tvl, 2);
+        matchedName = hit.name;
+        category = hit.category || null;
+      }
+    } catch { /* next */ }
+  }
+
   if (tvlUsd === null) return jsonRes({ error: { code: 'TVL_NOT_FOUND', message: `No DeFiLlama TVL found for "${query}".` } }, 404);
   return jsonRes({
-    protocol_or_chain: query, protocol: slug, tvl_usd: tvlUsd, chain_tvl_usd: tvlUsd, source: 'defillama',
-    summary: `Total Value Locked (TVL) for ${query} is $${tvlUsd.toLocaleString('en-US')} USD per DeFiLlama.`,
+    protocol_or_chain: matchedName, protocol: slug, tvl_usd: tvlUsd, chain_tvl_usd: tvlUsd, category, source: 'defillama',
+    summary: `Total Value Locked (TVL) for ${matchedName}${category ? ` (${category})` : ''} is $${tvlUsd.toLocaleString('en-US')} USD ($${(tvlUsd / 1e9).toFixed(2)}B) per DeFiLlama.`,
     as_of: new Date().toISOString(),
   });
 }
