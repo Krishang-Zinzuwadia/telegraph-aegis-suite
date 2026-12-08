@@ -588,7 +588,6 @@ const ACTIVE_DATA_INTENTS = new Set([
   'TVL_LOOKUP_GENERAL',
   'TOKEN_TOTAL_SUPPLY_VERIFY_GENERAL',
   'AIR_QUALITY_INDEX_GENERAL',
-  'IP_GEOLOCATION_GENERAL',
   'NEWS_HEADLINES_GENERAL',
 ]);
 
@@ -633,18 +632,6 @@ intent_mapping:
       amount: { from: amount, how: "Numeric amount to convert." }
     output:
       converted_amount: { path: converted_amount }
-
-  IP_GEOLOCATION_GENERAL:
-    endpoint: /ip-geo
-    input:
-      ip: { from: ip, how: "IPv4 or IPv6 address." }
-    output:
-      ip: { path: ip }
-      country: { path: country }
-      city: { path: city }
-      latitude: { path: latitude }
-      longitude: { path: longitude }
-      isp: { path: isp }
 
 semantics:
   signal_mapping:
