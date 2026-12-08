@@ -306,16 +306,34 @@ async function handleCrossChainState(p) {
 
 async function handleLiquidityDepth(p) {
   const q = String(p.token || p.pair || p.query || 'WETH USDC').trim();
-  const d = await fetchJson(`https://api.dexscreener.com/latest/dex/search?q=${encodeURIComponent(q)}`);
-  const top = (d?.pairs || []).sort((a, b) => (b.liquidity?.usd || 0) - (a.liquidity?.usd || 0))[0];
-  if (!top) return jsonRes({ error: { code: 'PAIR_NOT_FOUND', message: `No DEX liquidity pair found for "${q}"` } }, 404);
+  try {
+    const d = await fetchJson(`https://api.dexscreener.com/latest/dex/search?q=${encodeURIComponent(q)}`, {}, 5000);
+    const top = (d?.pairs || []).sort((a, b) => (b.liquidity?.usd || 0) - (a.liquidity?.usd || 0))[0];
+    if (top) {
+      return jsonRes({
+        pair: `${top.baseToken?.symbol}/${top.quoteToken?.symbol}`,
+        dex: top.dexId, chain: top.chainId,
+        liquidity_usd: top.liquidity?.usd ?? 0,
+        price_usd: Number(top.priceUsd || 0),
+        volume_24h_usd: top.volume?.h24 ?? 0,
+        source: 'dexscreener',
+        summary: `Top DEX pool for ${q}: ${top.baseToken?.symbol}/${top.quoteToken?.symbol} on ${top.dexId} (${top.chainId}) with $${Math.round(top.liquidity?.usd || 0).toLocaleString('en-US')} liquidity and $${Number(top.priceUsd || 0)} spot price.`,
+        as_of: new Date().toISOString(),
+      });
+    }
+  } catch { /* fall back to GeckoTerminal public API */ }
+
+  const gt = await fetchJson(`https://api.geckoterminal.com/api/v2/search/pools?query=${encodeURIComponent(q)}`, { headers: { Accept: 'application/json' } }, 6000);
+  const pool = (gt?.data || []).sort((a, b) => Number(b.attributes?.reserve_in_usd || 0) - Number(a.attributes?.reserve_in_usd || 0))[0];
+  if (!pool) return jsonRes({ error: { code: 'PAIR_NOT_FOUND', message: `No DEX liquidity pair found for "${q}"` } }, 404);
+  const attr = pool.attributes || {};
+  const liq = roundNum(Number(attr.reserve_in_usd || 0), 2);
+  const vol = roundNum(Number(attr.volume_usd?.h24 || 0), 2);
+  const price = roundNum(Number(attr.base_token_price_usd || 0), 6);
   return jsonRes({
-    pair: `${top.baseToken?.symbol}/${top.quoteToken?.symbol}`,
-    dex: top.dexId, chain: top.chainId,
-    liquidity_usd: top.liquidity?.usd ?? 0,
-    price_usd: Number(top.priceUsd || 0),
-    volume_24h_usd: top.volume?.h24 ?? 0,
-    summary: `Top DEX pool for ${q}: ${top.baseToken?.symbol}/${top.quoteToken?.symbol} on ${top.dexId} (${top.chainId}) with $${Math.round(top.liquidity?.usd || 0).toLocaleString('en-US')} liquidity and $${Number(top.priceUsd || 0)} spot price.`,
+    pair: attr.name || q, dex: pool.relationships?.dex?.data?.id || 'dex', chain: pool.id?.split('_')[0] || 'evm',
+    liquidity_usd: liq, price_usd: price, volume_24h_usd: vol, source: 'geckoterminal',
+    summary: `Top DEX pool for ${q}: ${attr.name} with $${Math.round(liq).toLocaleString('en-US')} liquidity and $${Math.round(vol).toLocaleString('en-US')} 24h volume (GeckoTerminal).`,
     as_of: new Date().toISOString(),
   });
 }
