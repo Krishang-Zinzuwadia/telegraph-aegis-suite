@@ -347,14 +347,40 @@ async function handleYield(p) {
 }
 
 async function handleTokenSupply(p) {
-  const raw = String(p.token || p.symbol || 'USDC').trim();
-  const upper = raw.toUpperCase().split(/\s+/)[0];
+  const raw = String(p.token || p.symbol || p.contract || 'USDC').trim();
+  const addrMatch = raw.match(/0x[a-fA-F0-9]{40}/);
+  const lower = raw.toLowerCase();
+  const chainName = lower.includes('base') ? 'base'
+    : lower.includes('arbitrum') || lower.includes('arb') ? 'arbitrum'
+    : lower.includes('optimism') ? 'optimism'
+    : lower.includes('polygon') || lower.includes('matic') ? 'polygon'
+    : lower.includes('bsc') || lower.includes('bnb') ? 'bsc'
+    : lower.includes('avalanche') || lower.includes('avax') ? 'avalanche'
+    : 'ethereum';
+  const cfg = CHAINS[chainName] || CHAINS.ethereum;
+
+  if (addrMatch) {
+    const addr = addrMatch[0];
+    const [supHex, decHex] = await Promise.all([
+      rpc(cfg.rpc, 'eth_call', [{ to: addr, data: '0x18160ddd' }, 'latest']),
+      rpc(cfg.rpc, 'eth_call', [{ to: addr, data: '0x313ce567' }, 'latest']).catch(() => '0x12'),
+    ]);
+    const dec = Number(BigInt(decHex || '0x12'));
+    const supply = roundNum(Number(BigInt(supHex)) / 10 ** dec, 4);
+    return jsonRes({
+      token: addr, contract: addr, chain: cfg.canonical, decimals: dec, total_supply: supply,
+      summary: `On-chain total supply of token ${addr} on ${cfg.canonical} (${dec} decimals) is ${supply.toLocaleString('en-US')} whole tokens.`,
+      as_of: new Date().toISOString(),
+    });
+  }
+
+  const upper = raw.toUpperCase().split(/[\s,]+/)[0];
   const known = ERC20_ETH[upper];
   if (known) {
     const hex = await rpc(CHAINS.ethereum.rpc, 'eth_call', [{ to: known.addr, data: '0x18160ddd' }, 'latest']);
     const supply = roundNum(Number(BigInt(hex)) / 10 ** known.dec, 2);
     return jsonRes({
-      token: upper, contract: known.addr, chain: 'ethereum', total_supply: supply,
+      token: upper, contract: known.addr, chain: 'ethereum', decimals: known.dec, total_supply: supply,
       summary: `On-chain total supply of ${upper} on Ethereum (${known.addr}) is ${supply.toLocaleString('en-US')} whole tokens.`,
       as_of: new Date().toISOString(),
     });
@@ -481,17 +507,18 @@ async function handleMiningHashprice() {
 }
 
 async function handleAqi(p) {
-  const loc = String(p.location || p.city || '').trim();
+  const loc = String(p.location || p.city || p.query || '').trim();
   if (!loc) return jsonRes({ error: { code: 'MISSING_LOCATION', message: 'Location required.' } }, 400);
   const place = await geocode(loc);
   if (!place) return jsonRes({ error: { code: 'NOT_FOUND', message: `Location "${loc}" not found.` } }, 404);
-  const aq = await fetchJson(`https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${place.lat}&longitude=${place.lon}&current=us_aqi,pm2_5,pm10`);
+  const aq = await fetchJson(`https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${place.lat}&longitude=${place.lon}&current=us_aqi,european_aqi,pm2_5,pm10,ozone,nitrogen_dioxide`);
   const cur = aq?.current || {};
   const aqi = cur.us_aqi ?? null;
-  const cat = aqi === null ? 'Unknown' : aqi <= 50 ? 'Good' : aqi <= 100 ? 'Moderate' : aqi <= 150 ? 'Unhealthy for Sensitive Groups' : 'Unhealthy';
+  const cat = aqi === null ? 'Unknown' : aqi <= 50 ? 'Good' : aqi <= 100 ? 'Moderate' : aqi <= 150 ? 'Unhealthy for Sensitive Groups' : aqi <= 200 ? 'Unhealthy' : 'Very Unhealthy';
   return jsonRes({
-    location: place.name, us_aqi: aqi, category: cat, pm2_5: cur.pm2_5, pm10: cur.pm10,
-    summary: `Current Air Quality Index (US AQI) in ${place.name} is ${aqi} (${cat}), PM2.5=${cur.pm2_5} µg/m³, PM10=${cur.pm10} µg/m³.`,
+    location: place.name, us_aqi: aqi, european_aqi: cur.european_aqi ?? null, category: cat,
+    pm2_5: cur.pm2_5 ?? null, pm10: cur.pm10 ?? null, ozone_ug_m3: cur.ozone ?? null, no2_ug_m3: cur.nitrogen_dioxide ?? null,
+    summary: `Current Air Quality Index (US AQI) in ${place.name} is ${aqi} (${cat}; European AQI ${cur.european_aqi ?? 'n/a'}), PM2.5=${cur.pm2_5} µg/m³, PM10=${cur.pm10} µg/m³, ground ozone (O3)=${cur.ozone} µg/m³.`,
     as_of: new Date().toISOString(),
   });
 }
@@ -754,9 +781,17 @@ async function handleNewsHeadlines(p) {
   }
 
   const urls = headlines.map((h) => h.url).filter(Boolean);
-  const topHeadline = headlines[0]?.title || `No headlines found for ${q}`;
+  const titles = headlines.map((h) => h.title);
+  const topHeadline = titles[0] || `No headlines found for ${q}`;
   return jsonRes({
-    topic: q, window: 'recent', top_headline: topHeadline, urls, headlines, count: headlines.length, source,
+    topic: q,
+    window: 'last 24 hours',
+    top_headline: topHeadline,
+    headlines: titles,
+    urls,
+    articles: headlines,
+    count: titles.length,
+    source,
     summary: headlines.map((h, i) => `${i + 1}. ${h.title} (${h.source}${h.published ? `, ${h.published}` : ''})`).join(' | '),
     as_of: new Date().toISOString(),
   });
@@ -789,7 +824,7 @@ const ENDPOINT_DEFS = [
   { path: '/ip-rep', intent: 'THREAT_IP_REPUTATION_GENERAL', desc: 'Evaluate IPv4 threat reputation across Spamhaus ZEN and Shodan InternetDB.', req: [['ip', 'IPv4 address']] },
   { path: '/malware', intent: 'MALWARE_DETECTION_HASH', desc: 'Check a file hash (SHA-256/SHA-1/MD5) against MalwareBazaar and EICAR.', req: [['indicator', 'Hex file hash']] },
   { path: '/academic', intent: 'ACADEMIC_SEARCH_GENERAL', desc: 'Search scholarly papers, citations, and DOIs via OpenAlex.', req: [['query', 'Research topic or paper title']] },
-  { path: '/headlines', intent: 'NEWS_HEADLINES_GENERAL', desc: 'Fetch top breaking news headlines matching a topic via Google News RSS with recency sorting.', req: [['query', 'Topic keyword']] },
+  { path: '/headlines', intent: 'NEWS_HEADLINES_GENERAL', desc: 'Fetch top breaking news headlines matching a topic or region via multi-outlet RSS.', req: [['topic', 'Topic or region e.g. technology, world, finance']] },
   { path: '/web-search', intent: 'WEB_SEARCH_GENERAL', desc: 'Look up factual web/encyclopedic answers and reference URLs.', req: [['query', 'Search query']] },
   { path: '/financial-data', intent: 'FINANCIAL_DATA_GENERAL', desc: 'Fetch live crypto/FX/DeFi financial metrics for a named asset.', req: [['symbol', 'Asset symbol e.g. BTC, ETH']] },
   { path: '/macro', intent: 'MACRO_ECONOMIC_INDICATOR_GENERAL', desc: 'Fetch World Bank macroeconomic indicators (GDP, inflation, etc.) by country code.', req: [['country', 'ISO-2 country code e.g. US, GB, IN']] },
@@ -868,12 +903,15 @@ intent_mapping:
     input:
       protocol: { from: protocol, how: "DeFi protocol or chain name, e.g. aave, lido, Ethereum." }
     output:
+      protocol_or_chain: { path: protocol_or_chain }
       tvl_usd: { path: tvl_usd }
+      chain_tvl_usd: { path: chain_tvl_usd }
+      as_of: { path: as_of }
 
   TOKEN_TOTAL_SUPPLY_VERIFY_GENERAL:
     endpoint: /token-supply
     input:
-      token: { from: token, how: "Uppercase token symbol, e.g. USDC, USDT, DAI, LINK." }
+      token: { from: token, how: "Uppercase token symbol or 0x contract address with chain, e.g. USDC or 0x8335...913 on base." }
     output:
       total_supply: { path: total_supply }
 
@@ -887,10 +925,13 @@ intent_mapping:
   NEWS_HEADLINES_GENERAL:
     endpoint: /headlines
     input:
-      query: { from: query, how: "Topic keyword or 'top' for breaking global headlines." }
+      topic: { from: topic, how: "Topic or region for current news headlines." }
     output:
-      top_headline: { path: top_headline }
+      topic: { path: topic }
+      headlines: { path: headlines }
       urls: { path: urls }
+      window: { path: window }
+      top_headline: { path: top_headline }
 
 semantics:
   signal_mapping:
