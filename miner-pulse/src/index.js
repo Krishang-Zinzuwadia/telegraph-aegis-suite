@@ -151,25 +151,77 @@ async function handleForecast(p) {
   });
 }
 
+function decodeXmlEntities(s) {
+  return String(s || '')
+    .replace(/<!\[CDATA\[|\]\]>/g, '')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .trim();
+}
+
 async function handleNews(p) {
   const query = String(p.query || p.q || '').trim();
   if (!query) return jsonRes({ error: { code: 'MISSING_QUERY', message: 'Search query required.' } }, 400);
 
   let articles = [];
-  let provider = 'gdelt-doc-v2';
+  let provider = 'google-news-rss';
+
+  // 1. Primary: Google News RSS (fresh, English, authoritative global outlets with pubDate)
   try {
-    const g = await fetchJson(`https://api.gdeltproject.org/api/v2/doc/doc?query=${encodeURIComponent(query)}&mode=artlist&maxrecords=6&format=json&sort=datedesc`);
-    articles = (g?.articles || []).map((a) => ({ title: a.title, url: a.url, domain: a.domain }));
+    const c = new AbortController();
+    const t = setTimeout(() => c.abort(), 6000);
+    try {
+      const r = await fetch(
+        `https://news.google.com/rss/search?q=${encodeURIComponent(query)}&hl=en-US&gl=US&ceid=US:en`,
+        { headers: { 'User-Agent': 'AegisPulseMiner/1.1 (+https://telegraphprotocol.com)' }, signal: c.signal }
+      );
+      if (r.ok) {
+        const xml = await r.text();
+        const items = [...xml.matchAll(/<item>([\s\S]*?)<\/item>/g)].slice(0, 8).map((m) => {
+          const s = m[1];
+          const get = (tag) => decodeXmlEntities(s.match(new RegExp(`<${tag}[^>]*>([\\s\\S]*?)<\\/${tag}>`))?.[1] || '');
+          const pubDate = get('pubDate');
+          const ts = pubDate ? Date.parse(pubDate) || 0 : 0;
+          return {
+            title: get('title'),
+            url: get('link'),
+            domain: get('source') || 'news.google.com',
+            published: pubDate ? new Date(ts).toISOString().slice(0, 10) : null,
+            ts,
+          };
+        }).filter((a) => a.title);
+        items.sort((a, b) => b.ts - a.ts);
+        articles = items.slice(0, 6);
+      }
+    } finally {
+      clearTimeout(t);
+    }
   } catch { /* fallback */ }
 
+  // 2. Fallback: HN Algolia search_by_date (recency-sorted)
   if (articles.length === 0) {
-    provider = 'hn-algolia';
-    const hn = await fetchJson(`https://hn.algolia.com/api/v1/search?query=${encodeURIComponent(query)}&tags=story&hitsPerPage=6`);
-    articles = (hn?.hits || []).filter((h) => h.title).map((h) => ({
-      title: h.title,
-      url: h.url || `https://news.ycombinator.com/item?id=${h.objectID}`,
-      domain: h.url ? new URL(h.url).hostname : 'news.ycombinator.com',
-    }));
+    provider = 'hn-algolia-by-date';
+    try {
+      const hn = await fetchJson(`https://hn.algolia.com/api/v1/search_by_date?query=${encodeURIComponent(query)}&tags=story&hitsPerPage=6`);
+      articles = (hn?.hits || []).filter((h) => h.title).map((h) => ({
+        title: h.title,
+        url: h.url || `https://news.ycombinator.com/item?id=${h.objectID}`,
+        domain: h.url ? (() => { try { return new URL(h.url).hostname; } catch { return 'news.ycombinator.com'; } })() : 'news.ycombinator.com',
+        published: h.created_at ? String(h.created_at).slice(0, 10) : null,
+      }));
+    } catch { /* fallback */ }
+  }
+
+  // 3. Fallback: GDELT 2.0 Doc API (English)
+  if (articles.length === 0) {
+    provider = 'gdelt-doc-v2';
+    try {
+      const g = await fetchJson(`https://api.gdeltproject.org/api/v2/doc/doc?query=${encodeURIComponent(`${query} sourcelang:english`)}&mode=artlist&maxrecords=6&format=json&sort=datedesc`);
+      articles = (g?.articles || []).map((a) => ({ title: a.title, url: a.url, domain: a.domain, published: a.seendate ? String(a.seendate).slice(0, 8) : null }));
+    } catch { /* empty */ }
   }
 
   const rawBrief = articles[0]?.title || `No recent news found for ${query}.`;
@@ -177,7 +229,7 @@ async function handleNews(p) {
 
   return jsonRes({
     query,
-    answer: articles.map((a, i) => `${i + 1}. ${a.title} (${a.domain})`).join(' | ') || brief,
+    answer: articles.map((a, i) => `${i + 1}. ${a.title} (${a.domain}${a.published ? `, ${a.published}` : ''})`).join(' | ') || brief,
     result_count: articles.length,
     sources: articles.map((a) => a.url).filter(Boolean),
     brief,
