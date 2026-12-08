@@ -96,10 +96,27 @@ async function doh(name, type = 'A') {
 }
 
 async function geocode(loc) {
-  const d = await fetchJson(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(loc)}&count=1&language=en&format=json`);
-  const p = d?.results?.[0];
-  if (!p) return null;
-  return { name: [p.name, p.admin1, p.country].filter(Boolean).join(', '), lat: p.latitude, lon: p.longitude };
+  const raw = String(loc || '').trim();
+  const parts = raw.split(',').map((s) => s.trim()).filter(Boolean);
+  const queries = parts.length > 1 ? [raw, parts[0]] : [raw];
+  for (const q of queries) {
+    try {
+      const d = await fetchJson(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=5&language=en&format=json`, {}, 5500);
+      const results = d?.results || [];
+      if (results.length > 0) {
+        let p = results[0];
+        if (parts.length > 1) {
+          const hit = results.find((r) => {
+            const hay = `${r.country || ''} ${r.country_code || ''} ${r.admin1 || ''}`.toLowerCase();
+            return parts.slice(1).some((x) => hay.includes(x.toLowerCase()));
+          });
+          if (hit) p = hit;
+        }
+        return { name: [p.name, p.admin1, p.country].filter(Boolean).join(', '), lat: p.latitude, lon: p.longitude };
+      }
+    } catch { /* next */ }
+  }
+  return null;
 }
 
 // --- 30 Intent Handlers ---
