@@ -389,30 +389,40 @@ async function handleStormAlert(p) {
 async function handleIpGeo(p) {
   const ip = String(p.ip || p.address || '').trim();
   if (!ip) return jsonRes({ error: { code: 'MISSING_IP', message: 'IP address required.' } }, 400);
-  let country = null, region = null, city = null, isp = null, asn = null, latitude = null, longitude = null, source = 'geojs';
+  let country = null, region = null, city = null, isp = null, asn = null, latitude = null, longitude = null, source = 'ip-api';
   try {
-    const d = await fetchJson(`https://get.geojs.io/v1/ip/geo/${encodeURIComponent(ip)}.json`, {}, 5000);
-    country = d.country || null;
-    region = d.region || null;
-    city = d.city || null;
-    isp = d.organization_name || d.organization || null;
-    asn = d.asn || null;
-    latitude = d.latitude !== undefined ? Number(d.latitude) : null;
-    longitude = d.longitude !== undefined ? Number(d.longitude) : null;
-  } catch {
-    source = 'freeipapi';
-    const f = await fetchJson(`https://freeipapi.com/api/json/${encodeURIComponent(ip)}`, {}, 5000);
-    country = f.countryName || null;
-    region = f.regionName || null;
-    city = f.cityName || null;
-    isp = f.isp || f.asnOrganization || null;
-    asn = f.asn || null;
-    latitude = f.latitude ?? null;
-    longitude = f.longitude ?? null;
+    const d = await fetchJson(`http://ip-api.com/json/${encodeURIComponent(ip)}?fields=status,country,regionName,city,lat,lon,isp,org,as`, {}, 5000);
+    if (d?.status === 'success') {
+      country = d.country || null;
+      region = d.regionName || null;
+      city = d.city || null;
+      isp = d.isp || d.org || null;
+      asn = d.as || null;
+      latitude = typeof d.lat === 'number' ? d.lat : null;
+      longitude = typeof d.lon === 'number' ? d.lon : null;
+    }
+  } catch { /* fall back to ipinfo.io */ }
+
+  if (!country || !city) {
+    try {
+      source = 'ipinfo';
+      const info = await fetchJson(`https://ipinfo.io/${encodeURIComponent(ip)}/json`, {}, 5000);
+      country = country || info.country || null;
+      region = region || info.region || null;
+      city = city || info.city || null;
+      isp = isp || info.org || null;
+      if (latitude === null && typeof info.loc === 'string' && info.loc.includes(',')) {
+        const [latStr, lonStr] = info.loc.split(',');
+        latitude = Number(latStr);
+        longitude = Number(lonStr);
+      }
+    } catch { /* ignore */ }
   }
+
+  const locText = [city, region, country].filter(Boolean).join(', ') || 'Unknown';
   return jsonRes({
     ip, country, region, city, isp, asn, latitude, longitude, source,
-    summary: `IP ${ip} geolocates to ${[city, region, country].filter(Boolean).join(', ') || 'Unknown'} (ISP: ${isp || 'unknown'}, ASN: ${asn || 'n/a'}).`,
+    summary: `IP address ${ip} is located in ${locText} (latitude ${latitude}, longitude ${longitude}), operated by ${isp || 'unknown ISP'}${asn ? ` (${asn})` : ''}.`,
     as_of: new Date().toISOString(),
   });
 }
@@ -606,6 +616,18 @@ intent_mapping:
       amount: { from: amount, how: "Numeric amount to convert." }
     output:
       converted_amount: { path: converted_amount }
+
+  IP_GEOLOCATION_GENERAL:
+    endpoint: /ip-geo
+    input:
+      ip: { from: ip, how: "IPv4 or IPv6 address." }
+    output:
+      ip: { path: ip }
+      country: { path: country }
+      city: { path: city }
+      latitude: { path: latitude }
+      longitude: { path: longitude }
+      isp: { path: isp }
 
 semantics:
   signal_mapping:

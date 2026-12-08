@@ -56,18 +56,39 @@ async function fetchJson(url, timeoutMs = 7000) {
 }
 
 async function geocode(location) {
-  const latLon = String(location).trim().match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/);
+  const raw = String(location || '').trim();
+  const latLon = raw.match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/);
   if (latLon) {
-    return { name: location, latitude: Number(latLon[1]), longitude: Number(latLon[2]) };
+    return { name: raw, latitude: Number(latLon[1]), longitude: Number(latLon[2]) };
   }
-  const geo = await fetchJson(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(location)}&count=1&language=en&format=json`);
-  const place = geo?.results?.[0];
-  if (!place) return null;
-  return {
-    name: [place.name, place.admin1, place.country].filter(Boolean).join(', '),
-    latitude: place.latitude,
-    longitude: place.longitude,
-  };
+
+  // Try full string first, then city-before-comma with country/region disambiguation
+  const parts = raw.split(',').map((s) => s.trim()).filter(Boolean);
+  const queries = parts.length > 1 ? [raw, parts[0]] : [raw];
+  const hint = parts.length > 1 ? parts.slice(1).join(' ').toLowerCase() : '';
+
+  for (const q of queries) {
+    try {
+      const geo = await fetchJson(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=5&language=en&format=json`, 5500);
+      const results = geo?.results || [];
+      if (results.length > 0) {
+        let place = results[0];
+        if (hint) {
+          const matched = results.find((r) => {
+            const hay = `${r.country || ''} ${r.country_code || ''} ${r.admin1 || ''}`.toLowerCase();
+            return parts.slice(1).some((p) => hay.includes(p.toLowerCase()));
+          });
+          if (matched) place = matched;
+        }
+        return {
+          name: [place.name, place.admin1, place.country].filter(Boolean).join(', '),
+          latitude: place.latitude,
+          longitude: place.longitude,
+        };
+      }
+    } catch { /* try next */ }
+  }
+  return null;
 }
 
 async function handleTemp(p) {
