@@ -1,0 +1,19 @@
+version: "1"
+kind: miner
+slug: truth-frankfurter-fx-eur
+protocol: generic
+name: Frankfurter ECB FX Reference Truth Source
+description: Free, public, no-key European Central Bank reference exchange rate API.
+base_url: https://api.frankfurter.app
+auth:
+  type: none
+endpoints:
+  - path: /latest
+    external_path: /latest?from=USD&to=EUR
+    method: GET
+    description: Latest USD to EUR ECB reference exchange rate.
+    intents:
+      - FX_NOW_EUR
+semantics:
+  supported_intents:
+    - FX_NOW_EUR

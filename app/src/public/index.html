@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Aegis Desk — Autonomous Telegraph Pre-Flight Agent</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <main class="container">
+      <header class="header">
+        <div>
+          <span class="badge">TELEGRAPH PROTOCOL · MISSION 01 / 14</span>
+          <h1>Aegis Desk</h1>
+          <p class="subtitle">
+            Autonomous security &amp; on-chain pre-flight diligence agent powered by Telegraph intelligence markets.
+          </p>
+        </div>
+      </header>
+
+      <section class="card">
+        <h2>Run Pre-Flight Check</h2>
+        <form id="preflight-form" class="grid">
+          <label>
+            <span>Domain (TLS + DNS + SPF/DMARC)</span>
+            <input name="domain" type="text" value="example.com" placeholder="e.g. example.com" />
+          </label>
+          <label>
+            <span>CVE Identifier (CVSS Lookup)</span>
+            <input name="cve_id" type="text" value="CVE-2021-44228" placeholder="e.g. CVE-2024-3094" />
+          </label>
+          <label>
+            <span>Blockchain Network (Gas Fee)</span>
+            <select name="chain">
+              <option value="ethereum">Ethereum Mainnet</option>
+              <option value="base">Base</option>
+              <option value="arbitrum">Arbitrum One</option>
+              <option value="optimism">Optimism</option>
+              <option value="polygon">Polygon</option>
+              <option value="sepolia">Sepolia Testnet</option>
+              <option value="">Skip gas check</option>
+            </select>
+          </label>
+          <label>
+            <span>Execution Mode</span>
+            <select name="mode">
+              <option value="local-miner">Local Aegis Signal Miner (Free Demo)</option>
+              <option value="telegraph">Live Telegraph Network (Escrow USDC)</option>
+            </select>
+          </label>
+          <label>
+            <span>Max Spend Limit (USD)</span>
+            <input name="maxSpendUsd" type="number" step="0.01" min="0.01" max="5.00" value="0.10" />
+          </label>
+          <div class="actions">
+            <button type="submit" id="run-btn">Run Autonomous Diligence</button>
+          </div>
+        </form>
+      </section>
+
+      <section id="result-section" class="card hidden">
+        <div class="result-header">
+          <h2>Diligence Report</h2>
+          <span id="verdict-pill" class="pill">PASS</span>
+        </div>
+        <div id="summary-meta" class="meta"></div>
+        <ul id="flags-list" class="flags"></ul>
+        <div id="checks-grid" class="checks"></div>
+      </section>
+
+      <section class="card">
+        <h2>Recent Receipt Ledger</h2>
+        <div id="ledger-list" class="ledger">Loading ledger...</div>
+      </section>
+    </main>
+    <script src="/app.js"></script>
+  </body>
+</html>

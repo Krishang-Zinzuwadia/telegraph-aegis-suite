@@ -1,0 +1,30 @@
+{
+  "name": "telegraph-aegis-suite",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Full-stack Telegraph Protocol suite: Aegis Signal Miner/Provider, Evaluator Material & Uploader Toolkit, and Aegis Desk Autonomous Pre-Flight App.",
+  "scripts": {
+    "miner:start": "node miner/src/server.mjs",
+    "miner:validate": "node miner/scripts/validate-yaml.mjs",
+    "miner:register": "node miner/scripts/register-miner.mjs",
+    "miner:test": "node --test miner/test/miner.test.mjs",
+    "worker:dev": "cd miner-worker && cf dev",
+    "worker:deploy": "cd miner-worker && cf deploy",
+    "worker:test": "node --test miner-worker/test/worker.test.mjs",
+    "eval:validate": "node evaluator/scripts/validate-evalpool.mjs",
+    "eval:build-truth": "node evaluator/scripts/build-truth-jsonl.mjs",
+    "eval:upload": "node evaluator/scripts/upload-evalpool.mjs",
+    "eval:status": "node evaluator/scripts/check-evalpool.mjs",
+    "eval:test": "node --test evaluator/test/evaluator.test.mjs",
+    "app:start": "node app/src/server.mjs",
+    "app:cli": "node app/src/cli.mjs",
+    "app:test": "node --test app/test/app.test.mjs",
+    "leaderboard": "node scripts/leaderboard-tracker.mjs",
+    "test": "node --test miner/test/miner.test.mjs evaluator/test/evaluator.test.mjs app/test/app.test.mjs"
+  },
+  "dependencies": {
+    "ethers": "^6.13.5",
+    "js-yaml": "^4.1.0"
+  }
+}

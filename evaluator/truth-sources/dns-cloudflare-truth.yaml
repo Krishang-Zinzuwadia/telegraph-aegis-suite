@@ -1,0 +1,36 @@
+version: "1"
+kind: miner
+slug: truth-cloudflare-doh-dns
+protocol: generic
+name: Cloudflare DNS-over-HTTPS Truth Source
+description: Free, keyless public DNS-over-HTTPS JSON API for verifying authoritative DNS records.
+base_url: https://cloudflare-dns.com
+auth:
+  type: none
+endpoints:
+  - path: /dns-query
+    external_path: /dns-query
+    method: GET
+    description: Resolve DNS records for a domain name and record type via Cloudflare DoH JSON.
+    intents:
+      - DNS_RECORD_LOOKUP_GENERAL
+    params:
+      query:
+        required:
+          - name: name
+            type: string
+            intents: ["*"]
+            description: "Domain name to resolve (e.g. example.com)."
+          - name: type
+            type: string
+            intents: ["*"]
+            description: "DNS record type (A, AAAA, CNAME, MX, NS, TXT, SOA, CAA, SRV, PTR)."
+      header:
+        required:
+          - name: Accept
+            type: string
+            intents: ["*"]
+            description: "Must be application/dns-json."
+semantics:
+  supported_intents:
+    - DNS_RECORD_LOOKUP_GENERAL

@@ -1,0 +1,295 @@
+version: "1"
+kind: miner
+slug: aegis-signal-miner
+protocol: generic
+name: Aegis Signal — Multi-Domain Security, On-Chain & Real-Time Intelligence Miner
+description: >-
+  High-accuracy live provider serving 11 canonical Telegraph intents across
+  security (SSL, DNS, SPF/DMARC, CVE CVSS, Malware Hash, IP Reputation, Port
+  Audit), on-chain data (Gas Fees, Wallet/ERC-20 Balances), weather forecasts,
+  and global real-time news search.
+base_url: https://YOUR-DEPLOYED-MINER-HOST.example.com
+
+auth:
+  type: none
+
+rate_limit_per_sec: 10
+cache_ttl_sec: 0
+circuit_threshold: 5
+circuit_cooldown_seconds: 30
+
+errors:
+  message_path: error.message
+  code_path: error.code
+
+endpoints:
+  - path: /ssl
+    external_path: /v1/ssl
+    method: GET
+    description: Verify whether a hostname's TLS/SSL certificate is currently valid and trusted via live TLS handshake on port 443.
+    intents: [SSL_VERIFICATION_CERT]
+    params:
+      query:
+        required:
+          - name: host
+            type: string
+            intents: ["*"]
+            description: "Target hostname without scheme (e.g. example.com)."
+
+  - path: /dns
+    external_path: /v1/dns
+    method: GET
+    description: Resolve authoritative DNS records (A, AAAA, CNAME, MX, NS, TXT, SOA, CAA, SRV, PTR) via Cloudflare/Google DoH.
+    intents: [DNS_RECORD_LOOKUP_GENERAL]
+    params:
+      query:
+        required:
+          - name: name
+            type: string
+            intents: ["*"]
+            description: "Domain name to query (e.g. example.com)."
+          - name: record_type
+            type: string
+            intents: ["*"]
+            description: "DNS record type: A, AAAA, CNAME, MX, NS, TXT, SOA, CAA, SRV, or PTR."
+
+  - path: /email-security
+    external_path: /v1/email-security
+    method: GET
+    description: Check email domain DNS status (MX/TXT) and verify SPF and DMARC authentication records.
+    intents: [EMAIL_SECURITY_GENERAL]
+    params:
+      query:
+        required:
+          - name: domain
+            type: string
+            intents: ["*"]
+            description: "Email domain name (e.g. gmail.com)."
+          - name: record_type
+            type: string
+            intents: ["*"]
+            description: "DNS record type to query, e.g. MX or TXT."
+
+  - path: /cve
+    external_path: /v1/cve
+    method: GET
+    description: Look up a CVE identifier from NIST NVD (with MITRE CVE Services fallback) for CVSS base score, severity, description, publish date, and references.
+    intents: [CVE_LOOKUP_CVSS]
+    params:
+      query:
+        required:
+          - name: cve_id
+            type: string
+            intents: ["*"]
+            description: "Canonical CVE identifier matching ^CVE-\\d{4}-\\d{4,}$ (e.g. CVE-2021-44228)."
+
+  - path: /gas
+    external_path: /v1/gas
+    method: GET
+    description: Fetch live blockchain gas price in Gwei and estimated standard 21,000-gas transfer fee in USD.
+    intents: [GAS_PRICE_GENERAL]
+    params:
+      query:
+        required:
+          - name: chain
+            type: string
+            intents: ["*"]
+            description: "Blockchain network: ethereum, base, arbitrum, optimism, polygon, bsc, avalanche, or sepolia."
+
+  - path: /malware
+    external_path: /v1/malware
+    method: GET
+    description: Check a file hash (SHA-256, SHA-1, or MD5) against MalwareBazaar (abuse.ch), CIRCL Hashlookup, and EICAR test signatures.
+    intents: [MALWARE_DETECTION_HASH]
+    params:
+      query:
+        required:
+          - name: indicator
+            type: string
+            intents: ["*"]
+            description: "Hex file hash (MD5, SHA-1, or SHA-256)."
+
+  - path: /port-scan
+    external_path: /v1/port-scan
+    method: GET
+    description: Identify indexed open network ports, CPEs, hostnames, tags, and CVEs for an IPv4 address or hostname via Shodan InternetDB.
+    intents: [PORT_SCAN_AUDIT_GENERAL]
+    params:
+      query:
+        required:
+          - name: host
+            type: string
+            intents: ["*"]
+            description: "Target IPv4 address or hostname (e.g. 1.1.1.1 or example.com)."
+
+  - path: /ip-reputation
+    external_path: /v1/ip-reputation
+    method: GET
+    description: Assess IPv4 threat reputation across Spamhaus ZEN, Barracuda BRBL, and Shodan InternetDB tags/CVEs.
+    intents: [THREAT_IP_REPUTATION_GENERAL]
+    params:
+      query:
+        required:
+          - name: ip
+            type: string
+            intents: ["*"]
+            description: "Target IPv4 address or hostname."
+
+  - path: /wallet-balance
+    external_path: /v1/wallet-balance
+    method: GET
+    description: Query live native coin or ERC-20 token balance in whole token units for an EVM address or ENS name on ethereum, base, arbitrum, optimism, polygon, or sepolia.
+    intents: [WALLET_BALANCE_CHECK_GENERAL]
+    params:
+      query:
+        required:
+          - name: address
+            type: string
+            intents: ["*"]
+            description: "0x EVM address or .eth ENS name (e.g. vitalik.eth)."
+          - name: chain
+            type: string
+            intents: ["*"]
+            description: "Chain name: ethereum, base, arbitrum, optimism, polygon, or sepolia."
+        optional:
+          - name: token
+            type: string
+            intents: ["*"]
+            description: "Optional ERC-20 symbol (USDC, USDT, WETH, DAI, WBTC) or contract address; omit for native coin."
+
+  - path: /weather-forecast
+    external_path: /v1/weather-forecast
+    method: GET
+    description: Fetch future hourly weather forecast (high/low Celsius, precipitation probability %, wind speed, condition) for any named city or place via Open-Meteo.
+    intents: [WEATHER_FORECAST_GENERAL]
+    params:
+      query:
+        required:
+          - name: location
+            type: string
+            intents: ["*"]
+            description: "City or place name (e.g. Reykjavik, Iceland)."
+        optional:
+          - name: window_hours
+            type: integer
+            intents: ["*"]
+            description: "Forecast window in hours (1 to 168, default 24)."
+
+  - path: /news-search
+    external_path: /v1/news-search
+    method: GET
+    description: Search recent global news coverage matching a topic, entity, or event via GDELT 2.0 Doc API (with HN Algolia fallback).
+    intents: [NEWS_SEARCH_GENERAL]
+    params:
+      query:
+        required:
+          - name: query
+            type: string
+            intents: ["*"]
+            description: "Search topic, entity, or event."
+
+intent_mapping:
+  SSL_VERIFICATION_CERT:
+    endpoint: /ssl
+    input:
+      host: { from: host, how: "Hostname without protocol or path, lowercase." }
+    output:
+      certificate_valid: { path: certificate_valid }
+
+  DNS_RECORD_LOOKUP_GENERAL:
+    endpoint: /dns
+    input:
+      name: { from: name, how: "Domain name, lowercase." }
+      record_type: { from: record_type, how: "Uppercase DNS record type (A, AAAA, MX, TXT, etc.)." }
+    output:
+      has_record: { path: has_record }
+
+  EMAIL_SECURITY_GENERAL:
+    endpoint: /email-security
+    input:
+      domain: { from: domain, how: "Email domain name, lowercase." }
+      record_type: { from: record_type, how: "Uppercase DNS record type, e.g. MX or TXT." }
+    output:
+      lookup_ok: { path: lookup_ok }
+
+  CVE_LOOKUP_CVSS:
+    endpoint: /cve
+    input:
+      cve_id: { from: cve_id, how: "Uppercase CVE ID, e.g. CVE-2024-3094." }
+    output:
+      cve_id: { path: cve_id }
+      cvss_score: { path: cvss_score }
+      severity: { path: severity }
+      description: { path: description }
+      published: { path: published }
+      references: { path: references }
+
+  GAS_PRICE_GENERAL:
+    endpoint: /gas
+    input:
+      chain: { from: chain, how: "Lowercase chain name: ethereum, base, arbitrum, optimism, polygon, bsc, avalanche, sepolia." }
+    output:
+      chain: { path: chain }
+      gas_price_gwei: { path: gas_price_gwei, unit: gwei }
+      transfer_fee_usd: { path: transfer_fee_usd }
+      as_of: { path: as_of }
+
+  MALWARE_DETECTION_HASH:
+    endpoint: /malware
+    input:
+      indicator: { from: indicator, how: "Lowercase hex SHA-256, SHA-1, or MD5 file hash." }
+    output:
+      malicious: { path: malicious }
+
+  WALLET_BALANCE_CHECK_GENERAL:
+    endpoint: /wallet-balance
+    input:
+      address: { from: address, how: "0x address or ENS name." }
+      chain: { from: chain, how: "Lowercase chain name, e.g. ethereum, base, arbitrum." }
+      token: { from: token, how: "Optional token symbol or contract address; empty for native coin." }
+    output:
+      address: { path: address }
+      chain: { path: chain }
+      balance: { path: balance }
+      token_symbol: { path: token_symbol }
+      as_of: { path: as_of }
+
+  WEATHER_FORECAST_GENERAL:
+    endpoint: /weather-forecast
+    input:
+      location: { from: location, how: "City or place name." }
+      window_hours: { from: window_hours, how: "Forecast window in hours (integer, default 24)." }
+    output:
+      location: { path: location }
+      when: { path: when }
+      temp_max_c: { path: temp_max_c }
+      temp_min_c: { path: temp_min_c }
+      precipitation_probability_pct: { path: precipitation_probability_pct }
+      condition: { path: condition }
+
+  NEWS_SEARCH_GENERAL:
+    endpoint: /news-search
+    input:
+      query: { from: query, how: "Concise search keywords for the topic or entity." }
+    output:
+      answer: { path: answer }
+      result_count: { path: result_count }
+      sources: { path: sources }
+      brief: { path: brief }
+
+semantics:
+  signal_mapping:
+    label_field: verdict
+    reason_field: summary
+  supported_intents:
+    - SSL_VERIFICATION_CERT
+    - DNS_RECORD_LOOKUP_GENERAL
+    - EMAIL_SECURITY_GENERAL
+    - CVE_LOOKUP_CVSS
+    - GAS_PRICE_GENERAL
+    - MALWARE_DETECTION_HASH
+    - PORT_SCAN_AUDIT_GENERAL
+    - THREAT_IP_REPUTATION_GENERAL
+    - WALLET_BALANCE_CHECK_GENERAL
+    - WEATHER_FORECAST_GENERAL
+    - NEWS_SEARCH_GENERAL

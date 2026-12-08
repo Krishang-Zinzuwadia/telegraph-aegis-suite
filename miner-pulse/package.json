@@ -1,0 +1,16 @@
+{
+  "name": "aegis-pulse-miner",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "cloudflare dev",
+    "build": "cloudflare build",
+    "deploy": "cloudflare deploy"
+  },
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "rc",
+    "cf": "latest",
+    "vite": "latest"
+  }
+}

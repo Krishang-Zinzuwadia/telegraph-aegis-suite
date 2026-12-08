@@ -1,0 +1,19 @@
+{
+  "skills": {
+    "anjoman": {
+      "commit": "8bf38a7160ae3dcdfe194a9732d184bc9a45f78d",
+      "computedHash": "5ec79d0c33884d69ec5b0a897da7188403c6a28f2e41658e17a8d0278e295478",
+      "skillPath": "skills/anjoman/SKILL.md",
+      "source": "telegraphprotocol/telegraph-mcp",
+      "sourceType": "github"
+    },
+    "telegraph": {
+      "commit": "8bf38a7160ae3dcdfe194a9732d184bc9a45f78d",
+      "computedHash": "f089633009f3332c1eab89243e560584ed27ec554bc889377829b250619e5a78",
+      "skillPath": "skills/telegraph/SKILL.md",
+      "source": "telegraphprotocol/telegraph-mcp",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

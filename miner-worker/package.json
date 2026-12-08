@@ -1,0 +1,16 @@
+{
+  "name": "aegis-signal-miner",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "cloudflare dev",
+    "build": "cloudflare build",
+    "deploy": "cloudflare deploy"
+  },
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "^2.0.0-rc.10",
+    "cf": "^1.0.0-rc.9",
+    "vite": "latest"
+  }
+}
