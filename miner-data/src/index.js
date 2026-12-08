@@ -840,9 +840,6 @@ const ACTIVE_DATA_INTENTS = new Set([
   'FX_NOW_SEK',
   'CURRENCY_EXCHANGE_CONVERT',
   'TVL_LOOKUP_GENERAL',
-  'TOKEN_TOTAL_SUPPLY_VERIFY_GENERAL',
-  'AIR_QUALITY_INDEX_GENERAL',
-  'NEWS_HEADLINES_GENERAL',
 ]);
 
 function buildYaml(origin) {
@@ -911,31 +908,6 @@ intent_mapping:
       tvl_usd: { path: tvl_usd }
       chain_tvl_usd: { path: chain_tvl_usd }
       as_of: { path: as_of }
-
-  TOKEN_TOTAL_SUPPLY_VERIFY_GENERAL:
-    endpoint: /token-supply
-    input:
-      token: { from: token, how: "Uppercase token symbol or 0x contract address with chain, e.g. USDC or 0x8335...913 on base." }
-    output:
-      total_supply: { path: total_supply }
-
-  AIR_QUALITY_INDEX_GENERAL:
-    endpoint: /aqi
-    input:
-      location: { from: location, how: "City name, e.g. Delhi, London, Tokyo." }
-    output:
-      us_aqi: { path: us_aqi }
-
-  NEWS_HEADLINES_GENERAL:
-    endpoint: /headlines
-    input:
-      topic: { from: topic, how: "Topic or region for current news headlines." }
-    output:
-      topic: { path: topic }
-      headlines: { path: headlines }
-      urls: { path: urls }
-      window: { path: window }
-      top_headline: { path: top_headline }
 
 semantics:
   signal_mapping:
