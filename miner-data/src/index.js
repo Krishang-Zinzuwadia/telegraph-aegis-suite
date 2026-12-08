@@ -137,16 +137,44 @@ async function handleFx(toCurrency) {
 }
 
 async function handleFxConvert(p) {
-  const from = String(p.from || p.base || 'USD').trim().toUpperCase();
-  const to = String(p.to || p.quote || 'EUR').trim().toUpperCase();
-  const amount = Number(p.amount || 1);
-  if (from === to) return jsonRes({ from, to, amount, converted: amount, rate: 1, summary: `${amount} ${from} = ${amount} ${to}.`, as_of: new Date().toISOString() });
-  const d = await fetchJson(`https://api.frankfurter.app/latest?amount=${encodeURIComponent(amount)}&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`);
-  const converted = d?.rates?.[to];
-  const rate = converted ? roundNum(converted / amount, 6) : null;
+  const from = String(p.from_currency || p.from || p.base || 'USD').trim().toUpperCase();
+  const to = String(p.to_currency || p.to || p.quote || 'EUR').trim().toUpperCase();
+  const amount = Number(p.amount ?? 1);
+  if (!Number.isFinite(amount) || amount <= 0) {
+    return jsonRes({ error: { code: 'INVALID_AMOUNT', message: 'amount must be a positive number.' } }, 400);
+  }
+  if (from === to) {
+    return jsonRes({
+      from_currency: from, to_currency: to, amount, rate: 1, converted_amount: amount,
+      summary: `${amount} ${from} equals ${amount} ${to}.`, as_of: new Date().toISOString(),
+    });
+  }
+  let rate = null;
+  let converted = null;
+  let source = 'frankfurter-ecb';
+  try {
+    const d = await fetchJson(`https://api.frankfurter.app/latest?amount=${encodeURIComponent(amount)}&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`, {}, 5000);
+    if (typeof d?.rates?.[to] === 'number') {
+      converted = roundNum(d.rates[to], 4);
+      rate = roundNum(converted / amount, 6);
+    }
+  } catch { /* fall back to open.er-api.com (160+ currencies) */ }
+
+  if (converted === null) {
+    source = 'open-er-api';
+    const er = await fetchJson(`https://open.er-api.com/v6/latest/${encodeURIComponent(from)}`, {}, 5000);
+    const r = er?.rates?.[to];
+    if (typeof r === 'number' && r > 0) {
+      rate = roundNum(r, 6);
+      converted = roundNum(amount * r, 4);
+    }
+  }
+  if (converted === null) {
+    return jsonRes({ error: { code: 'UNSUPPORTED_CURRENCY', message: `Could not convert ${from} to ${to}.` } }, 404);
+  }
   return jsonRes({
-    from, to, amount, rate, converted, date: d.date,
-    summary: `${amount} ${from} equals ${converted} ${to} at an exchange rate of ${rate} (ECB ${d.date}).`,
+    from_currency: from, to_currency: to, amount, rate, converted_amount: converted, source,
+    summary: `${amount} ${from} converts to ${converted} ${to} at a live exchange rate of 1 ${from} = ${rate} ${to} (${source}).`,
     as_of: new Date().toISOString(),
   });
 }
@@ -447,7 +475,7 @@ const ENDPOINT_DEFS = [
   { path: '/fx-eur', intent: 'FX_NOW_EUR', desc: 'Current USD to EUR ECB reference exchange rate.', req: [] },
   { path: '/fx-cad', intent: 'FX_NOW_CAD', desc: 'Current USD to CAD ECB reference exchange rate.', req: [] },
   { path: '/fx-sek', intent: 'FX_NOW_SEK', desc: 'Current USD to SEK ECB reference exchange rate.', req: [] },
-  { path: '/fx-convert', intent: 'CURRENCY_EXCHANGE_CONVERT', desc: 'Convert an amount between two ISO-4217 currencies via ECB rates.', req: [['from', 'Source currency'], ['to', 'Target currency']] },
+  { path: '/fx-convert', intent: 'CURRENCY_EXCHANGE_CONVERT', desc: 'Convert a stated amount between two ISO-4217 currencies at live exchange rates (160+ currencies).', req: [['from_currency', 'Source ISO-4217 currency code e.g. USD'], ['to_currency', 'Target ISO-4217 currency code e.g. EUR'], ['amount', 'Numeric amount to convert e.g. 100']] },
   { path: '/tvl', intent: 'TVL_LOOKUP_GENERAL', desc: 'Fetch live Total Value Locked (TVL) in USD for a DeFi protocol via DeFiLlama.', req: [['protocol', 'Protocol slug e.g. aave, uniswap']] },
   { path: '/yield', intent: 'CRYPTO_YIELD_RATE_GENERAL', desc: 'Fetch live DeFi yield pool APYs via DeFiLlama Yields.', req: [['asset', 'Token or protocol e.g. USDC, aave']] },
   { path: '/token-supply', intent: 'TOKEN_TOTAL_SUPPLY_VERIFY_GENERAL', desc: 'Verify on-chain total token supply in whole tokens.', req: [['token', 'Token symbol e.g. USDC, USDT, DAI']] },
@@ -519,6 +547,16 @@ errors:
 
 endpoints:
 ${endpointsYaml}
+
+intent_mapping:
+  CURRENCY_EXCHANGE_CONVERT:
+    endpoint: /fx-convert
+    input:
+      from_currency: { from: from_currency, how: "Uppercase 3-letter ISO-4217 source currency code." }
+      to_currency: { from: to_currency, how: "Uppercase 3-letter ISO-4217 target currency code." }
+      amount: { from: amount, how: "Numeric amount to convert." }
+    output:
+      converted_amount: { path: converted_amount }
 
 semantics:
   signal_mapping:
