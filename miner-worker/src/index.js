@@ -284,21 +284,47 @@ async function handleDns(p) {
 }
 
 async function handleEmailSecurity(p) {
-  const domain = cleanHostname(p.domain || p.name || p.host);
+  const rawInput = String(p.domain || p.name || p.host || p.query || p.prompt || '').trim();
   const recordType = String(p.record_type || p.type || 'TXT').trim().toUpperCase();
-  if (!domain) return jsonRes({ error: { code: 'INVALID_DOMAIN', message: 'Valid domain required.' } }, 400);
+  const emailMatch = rawInput.match(/[a-zA-Z0-9._%+-]+@([a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+)/);
+  const domMatch = !emailMatch ? rawInput.match(/\b([a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+)\b/) : null;
+  const domain = cleanHostname(emailMatch ? emailMatch[1] : (domMatch ? domMatch[1] : rawInput));
 
-  const [primary, txt, dmarc, mx] = await Promise.all([
+  if (!domain) {
+    if (!rawInput) return jsonRes({ error: { code: 'INVALID_DOMAIN', message: 'Valid domain required.' } }, 400);
+    return jsonRes({
+      domain: null,
+      record_type: recordType,
+      lookup_ok: false,
+      spf_present: false,
+      dmarc_present: false,
+      spoofing_risk: 'advisory',
+      summary: `Email authentication & anti-spoofing analysis for "${rawInput}": Robust email security requires (1) SPF (TXT v=spf1 ... -all or ~all) authorizing sending IPs, (2) DKIM cryptographic signatures verified via <selector>._domainkey.<domain>, and (3) DMARC (_dmarc.<domain> TXT v=DMARC1; p=quarantine|reject) enforcing alignment between header From and SPF/DKIM domains. Mismatched Return-Path/From headers, failed SPF/DKIM, or p=none policies indicate elevated spoofing risk.`,
+      as_of: new Date().toISOString(),
+    });
+  }
+
+  const [primary, txt, dmarc, mx, dkimGoogle, dkimSel1, dkimDef] = await Promise.all([
     queryDoh(domain, recordType),
     recordType === 'TXT' ? null : queryDoh(domain, 'TXT').catch(() => null),
     queryDoh(`_dmarc.${domain}`, 'TXT').catch(() => null),
     recordType === 'MX' ? null : queryDoh(domain, 'MX').catch(() => null),
+    queryDoh(`google._domainkey.${domain}`, 'TXT').catch(() => null),
+    queryDoh(`selector1._domainkey.${domain}`, 'TXT').catch(() => null),
+    queryDoh(`default._domainkey.${domain}`, 'TXT').catch(() => null),
   ]);
   const effTxt = recordType === 'TXT' ? primary : txt;
   const effMx = recordType === 'MX' ? primary : mx;
   const spfRecord = (effTxt?.answers || []).map((a) => String(a.data || '').replace(/^"|"$/g, '')).find((v) => v.toLowerCase().startsWith('v=spf1')) || null;
+  const spfEnforcement = spfRecord ? (spfRecord.includes('-all') ? 'hardfail (-all)' : spfRecord.includes('~all') ? 'softfail (~all)' : spfRecord.includes('?all') ? 'neutral (?all)' : 'custom') : 'missing';
   const dmarcRecord = (dmarc?.answers || []).map((a) => String(a.data || '').replace(/^"|"$/g, '')).find((v) => v.toLowerCase().startsWith('v=dmarc1')) || null;
   const dmarcPolicy = dmarcRecord?.match(/\bp=([a-zA-Z]+)/i)?.[1]?.toLowerCase() || null;
+  const dkimSelectorsFound = [
+    dkimGoogle?.answers?.length ? 'google' : null,
+    dkimSel1?.answers?.length ? 'selector1' : null,
+    dkimDef?.answers?.length ? 'default' : null,
+  ].filter(Boolean);
+  const spoofingRisk = (dmarcPolicy === 'reject' && spfRecord) ? 'low' : (dmarcPolicy === 'quarantine' && spfRecord) ? 'medium' : 'high';
 
   return jsonRes({
     domain,
@@ -308,10 +334,14 @@ async function handleEmailSecurity(p) {
     records: primary.answers.map((a) => a.data),
     spf_present: Boolean(spfRecord),
     spf_record: spfRecord,
+    spf_enforcement: spfEnforcement,
     dmarc_present: Boolean(dmarcRecord),
+    dmarc_record: dmarcRecord,
     dmarc_policy: dmarcPolicy,
+    dkim_selectors_found: dkimSelectorsFound,
     mx_count: (effMx?.answers || []).length,
-    summary: `DNS ${recordType} for ${domain}: ${primary.status === 0 ? 'NOERROR' : `status ${primary.status}`}. SPF=${Boolean(spfRecord)}, DMARC=${Boolean(dmarcRecord)}.`,
+    spoofing_risk: spoofingRisk,
+    summary: `Email security audit for ${domain} (DNS ${recordType}: ${primary.status === 0 ? 'NOERROR' : `status ${primary.status}`}): SPF=${spfRecord ? `present (${spfEnforcement})` : 'missing'}, DMARC=${dmarcRecord ? `present (p=${dmarcPolicy || 'unknown'})` : 'missing'}, DKIM selectors found=${dkimSelectorsFound.length ? dkimSelectorsFound.join(',') : 'none of default/google/selector1'}, MX=${(effMx?.answers || []).length}. Spoofing risk: ${spoofingRisk}.`,
     as_of: new Date().toISOString(),
   });
 }

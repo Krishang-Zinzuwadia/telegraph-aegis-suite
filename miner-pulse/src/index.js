@@ -88,6 +88,17 @@ async function geocode(location) {
       }
     } catch { /* try next */ }
   }
+  // Fallback: Nominatim OpenStreetMap for tricky place names (e.g. "Washington, D.C.", "NYC", landmarks)
+  try {
+    const nom = await fetchJson(`https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(raw)}&format=json&limit=1`, 5500);
+    if (Array.isArray(nom) && nom[0]?.lat && nom[0]?.lon) {
+      return {
+        name: nom[0].display_name.split(',').slice(0, 3).map((s) => s.trim()).join(', '),
+        latitude: Number(nom[0].lat),
+        longitude: Number(nom[0].lon),
+      };
+    }
+  } catch { /* ignore */ }
   return null;
 }
 
@@ -122,14 +133,19 @@ async function handleForecast(p) {
   const place = await geocode(location);
   if (!place) return jsonRes({ error: { code: 'LOCATION_NOT_FOUND', message: `Location "${location}" not found.` } }, 404);
 
-  const days = Math.min(7, Math.max(1, Math.ceil(windowHours / 24) + 1));
+  const days = Math.min(7, Math.max(2, Math.ceil(windowHours / 24) + 1));
   const wx = await fetchJson(
     `https://api.open-meteo.com/v1/forecast?latitude=${place.latitude}&longitude=${place.longitude}&hourly=temperature_2m,precipitation_probability,weather_code,wind_speed_10m&forecast_days=${days}&timezone=UTC`
   );
-  const temps = (wx?.hourly?.temperature_2m || []).slice(0, windowHours);
-  const precips = (wx?.hourly?.precipitation_probability || []).slice(0, windowHours);
-  const codes = (wx?.hourly?.weather_code || []).slice(0, windowHours);
-  const winds = (wx?.hourly?.wind_speed_10m || []).slice(0, windowHours);
+  const times = wx?.hourly?.time || [];
+  const nowHourIso = new Date().toISOString().slice(0, 13) + ':00';
+  let startIdx = times.findIndex((t) => t >= nowHourIso);
+  if (startIdx < 0) startIdx = 0;
+
+  const temps = (wx?.hourly?.temperature_2m || []).slice(startIdx, startIdx + windowHours);
+  const precips = (wx?.hourly?.precipitation_probability || []).slice(startIdx, startIdx + windowHours);
+  const codes = (wx?.hourly?.weather_code || []).slice(startIdx, startIdx + windowHours);
+  const winds = (wx?.hourly?.wind_speed_10m || []).slice(startIdx, startIdx + windowHours);
 
   const tempMaxC = roundNum(Math.max(...temps), 1);
   const tempMinC = roundNum(Math.min(...temps), 1);
