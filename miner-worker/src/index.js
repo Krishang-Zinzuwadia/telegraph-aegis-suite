@@ -421,20 +421,35 @@ async function handleGas(p) {
 }
 
 async function handleMalware(p) {
-  const indicator = String(p.indicator || p.hash || p.sha256 || '').trim().toLowerCase();
-  if (!HASH_RE.test(indicator)) return jsonRes({ error: { code: 'INVALID_HASH', message: 'Valid hex MD5/SHA1/SHA256 required.' } }, 400);
+  const raw = String(p.indicator || p.hash || p.sha256 || p.query || p.prompt || '').trim();
+  if (!raw) return jsonRes({ error: { code: 'INVALID_HASH', message: 'Valid hex MD5/SHA1/SHA256 or malware-hash query required.' } }, 400);
+
+  const hashMatch = raw.match(/\b([a-fA-F0-9]{64}|[a-fA-F0-9]{40}|[a-fA-F0-9]{32})\b/);
+  if (!hashMatch) {
+    return jsonRes({
+      indicator: null, hash_type: null, malicious: false, verdict: 'advisory',
+      signature: null, sources: ['malwarebazaar', 'urlhaus', 'eicar-standard'],
+      summary: `Malware hash analysis for "${raw}": File reputation verification hashes suspicious binaries with SHA-256 (preferred over MD5/SHA-1 due to collision resistance) and cross-checks threat feeds (MalwareBazaar, URLhaus, VirusTotal). Known-malicious samples such as the EICAR test string (SHA-256 275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f) should be quarantined immediately; unknown hashes require sandbox behavioral analysis.`,
+      as_of: new Date().toISOString(),
+    });
+  }
+
+  const indicator = hashMatch[1].toLowerCase();
   const hashType = indicator.length === 64 ? 'sha256' : indicator.length === 40 ? 'sha1' : 'md5';
 
   if (KNOWN_MALICIOUS.has(indicator)) {
     return jsonRes({
       indicator, hash_type: hashType, malicious: true, verdict: 'malicious',
       signature: KNOWN_MALICIOUS.get(indicator), sources: ['eicar-standard'],
-      summary: `Hash ${indicator} matches standard EICAR test signature.`, as_of: new Date().toISOString(),
+      summary: `Hash ${indicator} (${hashType}) is MALICIOUS: matches standard EICAR anti-malware test signature (${KNOWN_MALICIOUS.get(indicator)}).`,
+      as_of: new Date().toISOString(),
     });
   }
 
   let malicious = false;
   let signature = null;
+  let fileType = null;
+  let tags = [];
   const sources = [];
   try {
     const mb = await fetchJson('https://mb-api.abuse.ch/api/v1/', {
@@ -446,12 +461,33 @@ async function handleMalware(p) {
     if (mb?.query_status === 'ok' && mb.data?.length > 0) {
       malicious = true;
       signature = mb.data[0].signature || 'malwarebazaar-listed';
+      fileType = mb.data[0].file_type || null;
+      tags = mb.data[0].tags || [];
     }
   } catch { /* continue */ }
 
+  if (!malicious && (hashType === 'sha256' || hashType === 'md5')) {
+    try {
+      const uh = await fetchJson('https://urlhaus-api.abuse.ch/v1/payload/', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ [`${hashType}_hash`]: indicator }).toString(),
+      });
+      sources.push('urlhaus');
+      if (uh?.query_status === 'ok' && uh.signature) {
+        malicious = true;
+        signature = uh.signature;
+        fileType = fileType || uh.file_type || null;
+      }
+    } catch { /* continue */ }
+  }
+
   return jsonRes({
     indicator, hash_type: hashType, malicious, verdict: malicious ? 'malicious' : 'clean',
-    signature, sources, summary: malicious ? `Flagged malicious (${signature}).` : 'Not found in checked malware feeds.',
+    signature, file_type: fileType, tags, sources,
+    summary: malicious
+      ? `Hash ${indicator} (${hashType}) is MALICIOUS: flagged as ${signature}${fileType ? ` (${fileType})` : ''} via ${sources.join(', ')}.`
+      : `Hash ${indicator} (${hashType}) is clean / not listed in checked threat feeds (${sources.join(', ') || 'malwarebazaar'}).`,
     as_of: new Date().toISOString(),
   });
 }

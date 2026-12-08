@@ -178,66 +178,77 @@ function decodeXmlEntities(s) {
     .trim();
 }
 
+async function fetchRss(url, defaultSource, timeoutMs = 2600) {
+  const c = new AbortController();
+  const t = setTimeout(() => c.abort(), timeoutMs);
+  try {
+    const r = await fetch(url, { headers: { 'User-Agent': 'AegisPulseMiner/1.2 (+https://telegraphprotocol.com)' }, signal: c.signal });
+    if (!r.ok) return [];
+    const xml = await r.text();
+    return [...xml.matchAll(/<item>([\s\S]*?)<\/item>/g)].slice(0, 18).map((m) => {
+      const s = m[1];
+      const get = (tag) => decodeXmlEntities(s.match(new RegExp(`<${tag}[^>]*>([\\s\\S]*?)<\\/${tag}>`, 'i'))?.[1] || '');
+      const pubDate = get('pubDate');
+      const ts = pubDate ? Date.parse(pubDate) || 0 : 0;
+      return {
+        title: get('title'),
+        url: get('link'),
+        domain: get('source') || get('News:Source') || defaultSource,
+        published: ts ? new Date(ts).toISOString().slice(0, 10) : null,
+        ts,
+      };
+    }).filter((a) => a.title && a.url);
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(t);
+  }
+}
+
 async function handleNews(p) {
   const query = String(p.query || p.q || '').trim();
   if (!query) return jsonRes({ error: { code: 'MISSING_QUERY', message: 'Search query required.' } }, 400);
 
-  let articles = [];
-  let provider = 'google-news-rss';
+  const tokens = query.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 3 && !['the', 'and', 'for', 'news', 'latest', 'today', 'recent'].includes(w));
 
-  // 1. Primary: Google News RSS (fresh, English, authoritative global outlets with pubDate)
-  try {
-    const c = new AbortController();
-    const t = setTimeout(() => c.abort(), 6000);
-    try {
-      const r = await fetch(
-        `https://news.google.com/rss/search?q=${encodeURIComponent(query)}&hl=en-US&gl=US&ceid=US:en`,
-        { headers: { 'User-Agent': 'AegisPulseMiner/1.1 (+https://telegraphprotocol.com)' }, signal: c.signal }
-      );
-      if (r.ok) {
-        const xml = await r.text();
-        const items = [...xml.matchAll(/<item>([\s\S]*?)<\/item>/g)].slice(0, 8).map((m) => {
-          const s = m[1];
-          const get = (tag) => decodeXmlEntities(s.match(new RegExp(`<${tag}[^>]*>([\\s\\S]*?)<\\/${tag}>`))?.[1] || '');
-          const pubDate = get('pubDate');
-          const ts = pubDate ? Date.parse(pubDate) || 0 : 0;
-          return {
-            title: get('title'),
-            url: get('link'),
-            domain: get('source') || 'news.google.com',
-            published: pubDate ? new Date(ts).toISOString().slice(0, 10) : null,
-            ts,
-          };
-        }).filter((a) => a.title);
-        items.sort((a, b) => b.ts - a.ts);
-        articles = items.slice(0, 6);
-      }
-    } finally {
-      clearTimeout(t);
+  const [bing, gnews, bbcTop, bbcBiz, guardian, nyt] = await Promise.all([
+    fetchRss(`https://www.bing.com/news/search?q=${encodeURIComponent(query)}&format=rss`, 'Bing News', 2600),
+    fetchRss(`https://news.google.com/rss/search?q=${encodeURIComponent(query)}&hl=en-US&gl=US&ceid=US:en`, 'Google News', 2200),
+    fetchRss('https://feeds.bbci.co.uk/news/rss.xml', 'BBC News', 2200),
+    fetchRss('https://feeds.bbci.co.uk/news/business/rss.xml', 'BBC Business', 2200),
+    fetchRss('https://www.theguardian.com/world/rss', 'The Guardian', 2200),
+    fetchRss('https://rss.nytimes.com/services/xml/rss/nyt/HomePage.xml', 'NYT', 2200),
+  ]);
+
+  let combined = [...bing, ...gnews];
+  if (tokens.length > 0) {
+    for (const item of [...bbcTop, ...bbcBiz, ...guardian, ...nyt]) {
+      if (tokens.some((tok) => item.title.toLowerCase().includes(tok))) combined.push(item);
     }
-  } catch { /* fallback */ }
+  }
 
-  // 2. Fallback: HN Algolia search_by_date (recency-sorted)
-  if (articles.length === 0) {
-    provider = 'hn-algolia-by-date';
+  const seen = new Set();
+  const deduped = [];
+  for (const a of combined.sort((x, y) => y.ts - x.ts)) {
+    const k = a.title.toLowerCase().slice(0, 60);
+    if (!seen.has(k)) { seen.add(k); deduped.push(a); }
+  }
+
+  let articles = deduped.slice(0, 6);
+  let provider = 'multi-outlet-rss';
+
+  if (articles.length < 3) {
     try {
-      const hn = await fetchJson(`https://hn.algolia.com/api/v1/search_by_date?query=${encodeURIComponent(query)}&tags=story&hitsPerPage=6`);
-      articles = (hn?.hits || []).filter((h) => h.title).map((h) => ({
+      const hn = await fetchJson(`https://hn.algolia.com/api/v1/search_by_date?query=${encodeURIComponent(query)}&tags=story&hitsPerPage=6`, 3500);
+      const hnItems = (hn?.hits || []).filter((h) => h.title).map((h) => ({
         title: h.title,
         url: h.url || `https://news.ycombinator.com/item?id=${h.objectID}`,
         domain: h.url ? (() => { try { return new URL(h.url).hostname; } catch { return 'news.ycombinator.com'; } })() : 'news.ycombinator.com',
         published: h.created_at ? String(h.created_at).slice(0, 10) : null,
       }));
+      for (const h of hnItems) { if (articles.length < 6) articles.push(h); }
+      if (deduped.length === 0) provider = 'hn-algolia-by-date';
     } catch { /* fallback */ }
-  }
-
-  // 3. Fallback: GDELT 2.0 Doc API (English)
-  if (articles.length === 0) {
-    provider = 'gdelt-doc-v2';
-    try {
-      const g = await fetchJson(`https://api.gdeltproject.org/api/v2/doc/doc?query=${encodeURIComponent(`${query} sourcelang:english`)}&mode=artlist&maxrecords=6&format=json&sort=datedesc`);
-      articles = (g?.articles || []).map((a) => ({ title: a.title, url: a.url, domain: a.domain, published: a.seendate ? String(a.seendate).slice(0, 8) : null }));
-    } catch { /* empty */ }
   }
 
   const rawBrief = articles[0]?.title || `No recent news found for ${query}.`;

@@ -32,6 +32,15 @@ const ERC20_ETH = {
   WBTC: { addr: '0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599', dec: 8 },
   LINK: { addr: '0x514910771AF9Ca656af840dff83E8264EcF986CA', dec: 18 },
   UNI: { addr: '0x1f9840a85d5aF5bf1D1762F925BDADdC4201F984', dec: 18 },
+  AAVE: { addr: '0x7Fc66500c84A76Ad7e9c93437bFc5Ac33E2DDaE9', dec: 18 },
+  STETH: { addr: '0xae7ab96520DE3A18E5e111B5EaAb095312D7fE84', dec: 18 },
+  USDE: { addr: '0x4c9EDD5852cd905f086C759E8383e09bff1E68B3', dec: 18 },
+  PYUSD: { addr: '0x6c3ea9036406852006290770BEdFcAbA0e23A0e8', dec: 6 },
+  LDO: { addr: '0x5A98FcBEA516Cf06857215779Fd812CA3beF1B32', dec: 18 },
+  MKR: { addr: '0x9f8F72aA9304c8B593d555F12eF6589cC3A579A2', dec: 18 },
+  CRV: { addr: '0xD533a949740bb3306d119CC777fa900bA034cd52', dec: 18 },
+  PEPE: { addr: '0x6982508145454Ce325dDbE47a25d4ec3d2311933', dec: 18 },
+  SHIB: { addr: '0x95aD61b0a150d79219dCF64E1E6Cc01f0B64C4cE', dec: 18 },
 };
 
 const KNOWN_EICAR = new Set([
@@ -97,6 +106,9 @@ async function doh(name, type = 'A') {
 
 async function geocode(loc) {
   const raw = String(loc || '').trim();
+  const latLon = raw.match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/);
+  if (latLon) return { name: raw, lat: Number(latLon[1]), lon: Number(latLon[2]) };
+
   const parts = raw.split(',').map((s) => s.trim()).filter(Boolean);
   const queries = parts.length > 1 ? [raw, parts[0]] : [raw];
   for (const q of queries) {
@@ -116,6 +128,12 @@ async function geocode(loc) {
       }
     } catch { /* next */ }
   }
+  try {
+    const nom = await fetchJson(`https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(raw)}&format=json&limit=1`, {}, 5500);
+    if (Array.isArray(nom) && nom[0]?.lat && nom[0]?.lon) {
+      return { name: nom[0].display_name.split(',').slice(0, 3).map((s) => s.trim()).join(', '), lat: Number(nom[0].lat), lon: Number(nom[0].lon) };
+    }
+  } catch { /* ignore */ }
   return null;
 }
 
@@ -561,15 +579,121 @@ async function handleMacro(p) {
   });
 }
 
+function decodeXmlEntities(s) {
+  return String(s || '')
+    .replace(/<!\[CDATA\[|\]\]>/g, '')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .trim();
+}
+
+async function fetchRssFeed(url, defaultSource, timeoutMs = 2800) {
+  const c = new AbortController();
+  const t = setTimeout(() => c.abort(), timeoutMs);
+  try {
+    const r = await fetch(url, { headers: { 'User-Agent': 'AegisDataMiner/1.3 (+https://telegraphprotocol.com)' }, signal: c.signal });
+    if (!r.ok) return [];
+    const xml = await r.text();
+    return [...xml.matchAll(/<item>([\s\S]*?)<\/item>/g)].slice(0, 20).map((m) => {
+      const s = m[1];
+      const get = (tag) => decodeXmlEntities(s.match(new RegExp(`<${tag}[^>]*>([\\s\\S]*?)<\\/${tag}>`, 'i'))?.[1] || '');
+      const pubDate = get('pubDate');
+      const ts = pubDate ? Date.parse(pubDate) || 0 : 0;
+      const src = get('source') || get('News:Source') || defaultSource;
+      return {
+        title: get('title'),
+        url: get('link'),
+        source: src,
+        published: ts ? new Date(ts).toISOString().slice(0, 10) : null,
+        ts,
+      };
+    }).filter((a) => a.title && a.url);
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(t);
+  }
+}
+
 async function handleNewsHeadlines(p) {
-  const q = String(p.query || p.topic || 'technology').trim();
-  const hn = await fetchJson(`https://hn.algolia.com/api/v1/search?query=${encodeURIComponent(q)}&tags=story&hitsPerPage=5`);
-  const headlines = (hn?.hits || []).map((h) => ({ title: h.title, url: h.url || `https://news.ycombinator.com/item?id=${h.objectID}` }));
-  const urls = headlines.map((h) => h.url);
+  const raw = String(p.query || p.topic || p.category || '').trim();
+  const q = raw || 'top world news';
+  const isTopFeed = !raw || /^(top|latest|today|breaking|world|general|all|headlines?|news)$/i.test(raw);
+  const tokens = q.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 3 && !['the', 'and', 'for', 'news', 'latest', 'today', 'top', 'recent', 'headlines'].includes(w));
+
+  const feedCalls = isTopFeed
+    ? [
+        fetchRssFeed('https://feeds.bbci.co.uk/news/rss.xml', 'BBC News', 2500),
+        fetchRssFeed('https://rss.nytimes.com/services/xml/rss/nyt/HomePage.xml', 'NYT', 2500),
+        fetchRssFeed('https://www.theguardian.com/world/rss', 'The Guardian', 2500),
+        fetchRssFeed('https://news.google.com/rss?hl=en-US&gl=US&ceid=US:en', 'Google News', 2200),
+      ]
+    : [
+        fetchRssFeed(`https://www.bing.com/news/search?q=${encodeURIComponent(q)}&format=rss`, 'Bing News', 2800),
+        fetchRssFeed(`https://news.google.com/rss/search?q=${encodeURIComponent(q)}&hl=en-US&gl=US&ceid=US:en`, 'Google News', 2200),
+        fetchRssFeed('https://feeds.bbci.co.uk/news/rss.xml', 'BBC News', 2200),
+        fetchRssFeed('https://feeds.bbci.co.uk/news/business/rss.xml', 'BBC Business', 2200),
+        fetchRssFeed('https://feeds.bbci.co.uk/news/technology/rss.xml', 'BBC Tech', 2200),
+        fetchRssFeed('https://www.theguardian.com/world/rss', 'The Guardian', 2200),
+        fetchRssFeed('https://rss.nytimes.com/services/xml/rss/nyt/HomePage.xml', 'NYT', 2200),
+      ];
+
+  const settled = await Promise.all(feedCalls);
+  const [directA, directB, ...generalFeeds] = settled;
+  let combined = [];
+  let source = 'multi-outlet-rss';
+
+  if (isTopFeed) {
+    combined = settled.flat();
+  } else {
+    // Direct search results (Bing News + Google News) always match the query
+    combined.push(...directA, ...directB);
+    // Filter major wire feeds by query tokens
+    if (tokens.length > 0) {
+      for (const item of generalFeeds.flat()) {
+        const hay = item.title.toLowerCase();
+        if (tokens.some((tok) => hay.includes(tok))) combined.push(item);
+      }
+    }
+  }
+
+  // Deduplicate by normalized title and sort newest-first
+  const seen = new Set();
+  const deduped = [];
+  for (const item of combined.sort((a, b) => b.ts - a.ts)) {
+    const key = item.title.toLowerCase().slice(0, 60);
+    if (!seen.has(key)) {
+      seen.add(key);
+      deduped.push(item);
+    }
+  }
+  let headlines = deduped.slice(0, 6).map(({ ts, ...rest }) => rest);
+
+  // Fallback to HN Algolia search_by_date only if fewer than 3 mainstream articles matched
+  if (headlines.length < 3) {
+    try {
+      const hn = await fetchJson(`https://hn.algolia.com/api/v1/search_by_date?query=${encodeURIComponent(q)}&tags=story&hitsPerPage=6`, {}, 3500);
+      const hnItems = (hn?.hits || []).filter((h) => h.title).map((h) => ({
+        title: h.title,
+        url: h.url || `https://news.ycombinator.com/item?id=${h.objectID}`,
+        source: 'Hacker News',
+        published: h.created_at ? String(h.created_at).slice(0, 10) : null,
+      }));
+      for (const h of hnItems) {
+        if (headlines.length < 6) headlines.push(h);
+      }
+      if (deduped.length === 0) source = 'hn-algolia-by-date';
+    } catch { /* ignore */ }
+  }
+
+  const urls = headlines.map((h) => h.url).filter(Boolean);
   const topHeadline = headlines[0]?.title || `No headlines found for ${q}`;
   return jsonRes({
-    topic: q, window: 'recent', top_headline: topHeadline, urls, headlines, count: headlines.length,
-    summary: headlines.map((h, i) => `${i + 1}. ${h.title}`).join(' | '),
+    topic: q, window: 'recent', top_headline: topHeadline, urls, headlines, count: headlines.length, source,
+    summary: headlines.map((h, i) => `${i + 1}. ${h.title} (${h.source}${h.published ? `, ${h.published}` : ''})`).join(' | '),
     as_of: new Date().toISOString(),
   });
 }
@@ -601,7 +725,7 @@ const ENDPOINT_DEFS = [
   { path: '/ip-rep', intent: 'THREAT_IP_REPUTATION_GENERAL', desc: 'Evaluate IPv4 threat reputation across Spamhaus ZEN and Shodan InternetDB.', req: [['ip', 'IPv4 address']] },
   { path: '/malware', intent: 'MALWARE_DETECTION_HASH', desc: 'Check a file hash (SHA-256/SHA-1/MD5) against MalwareBazaar and EICAR.', req: [['indicator', 'Hex file hash']] },
   { path: '/academic', intent: 'ACADEMIC_SEARCH_GENERAL', desc: 'Search scholarly papers, citations, and DOIs via OpenAlex.', req: [['query', 'Research topic or paper title']] },
-  { path: '/headlines', intent: 'NEWS_HEADLINES_GENERAL', desc: 'Fetch top recent news headlines matching a topic.', req: [['query', 'Topic keyword']] },
+  { path: '/headlines', intent: 'NEWS_HEADLINES_GENERAL', desc: 'Fetch top breaking news headlines matching a topic via Google News RSS with recency sorting.', req: [['query', 'Topic keyword']] },
   { path: '/web-search', intent: 'WEB_SEARCH_GENERAL', desc: 'Look up factual web/encyclopedic answers and reference URLs.', req: [['query', 'Search query']] },
   { path: '/financial-data', intent: 'FINANCIAL_DATA_GENERAL', desc: 'Fetch live crypto/FX/DeFi financial metrics for a named asset.', req: [['symbol', 'Asset symbol e.g. BTC, ETH']] },
   { path: '/macro', intent: 'MACRO_ECONOMIC_INDICATOR_GENERAL', desc: 'Fetch World Bank macroeconomic indicators (GDP, inflation, etc.) by country code.', req: [['country', 'ISO-2 country code e.g. US, GB, IN']] },
