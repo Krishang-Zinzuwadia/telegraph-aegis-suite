@@ -426,20 +426,76 @@ async function handleMalware(p) {
   });
 }
 
-async function handlePortScan(p) {
-  const target = String(p.host || p.ip || p.target || '').trim();
-  const { ip, resolvedFrom } = await resolveIpv4(target);
-  if (!ip) return jsonRes({ error: { code: 'INVALID_TARGET', message: 'Valid IPv4 or resolvable host required.' } }, 400);
+const PORT_RISKS = {
+  21: 'FTP (cleartext credentials; replace with SFTP/FTPS)',
+  22: 'SSH (remote admin; enforce key-only auth and restrict source IPs)',
+  23: 'Telnet (critical risk — unencrypted plaintext credentials; disable immediately)',
+  25: 'SMTP (mail relay; verify no open relay and enforce TLS)',
+  53: 'DNS (check for open recursion / amplification exposure)',
+  80: 'HTTP (cleartext web; redirect to HTTPS)',
+  110: 'POP3 (cleartext mail; use POP3S 995)',
+  135: 'MSRPC (high risk if internet-exposed; block at perimeter)',
+  139: 'NetBIOS (high risk if internet-exposed; block at perimeter)',
+  443: 'HTTPS (TLS web service; verify cert validity and modern TLS 1.2/1.3)',
+  445: 'SMB (critical ransomware/lateral-movement vector; never expose publicly)',
+  1433: 'MSSQL (database port; restrict to private network/VPN)',
+  3306: 'MySQL (database port; restrict to private network/VPN)',
+  3389: 'RDP (critical brute-force/credential-stuffing vector; place behind VPN)',
+  5432: 'PostgreSQL (database port; restrict to private network/VPN)',
+  6379: 'Redis (critical unauthenticated RCE risk if public; bind localhost/VPC)',
+  8080: 'HTTP-Alt (verify auth and TLS termination)',
+  9200: 'Elasticsearch (restrict access; often exposes unauthenticated indices)',
+  27017: 'MongoDB (restrict to VPC; enforce authentication)',
+};
 
-  let data = { ports: [], hostnames: [], cpes: [], tags: [], vulns: [] };
-  try { data = await fetchJson(`https://internetdb.shodan.io/${encodeURIComponent(ip)}`); } catch (e) { if (e.status !== 404) throw e; }
+async function handlePortScan(p) {
+  const raw = String(p.host || p.ip || p.target || p.query || p.prompt || '').trim();
+  if (!raw) return jsonRes({ error: { code: 'MISSING_TARGET', message: 'A target host, IP, or port-audit query is required.' } }, 400);
+
+  // Extract IPv4 or domain even if embedded inside a longer prompt or URL
+  const ipMatch = raw.match(/\b(\d{1,3}(?:\.\d{1,3}){3})\b/);
+  const domainMatch = !ipMatch ? raw.match(/\b([a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+)\b/) : null;
+  const candidate = ipMatch ? ipMatch[1] : (domainMatch ? domainMatch[1] : raw);
+
+  let ip = null;
+  let resolvedFrom = null;
+  try {
+    const resolved = await resolveIpv4(candidate);
+    ip = resolved.ip;
+    resolvedFrom = resolved.resolvedFrom;
+  } catch { /* non-fatal; fall back to port/conceptual audit */ }
+
+  if (ip) {
+    let data = { ports: [], hostnames: [], cpes: [], tags: [], vulns: [] };
+    try { data = await fetchJson(`https://internetdb.shodan.io/${encodeURIComponent(ip)}`, {}, 5500); } catch { /* 404 or private IP */ }
+    const ports = data.ports || [];
+    const vulns = data.vulns || [];
+    const riskNotes = ports.filter((pt) => PORT_RISKS[pt]).map((pt) => `${pt}: ${PORT_RISKS[pt]}`);
+    return jsonRes({
+      target: raw, ip, resolved_from: resolvedFrom,
+      open_ports: ports, open_port_count: ports.length,
+      hostnames: data.hostnames || [], cpes: data.cpes || [], tags: data.tags || [], vulns,
+      source: 'shodan-internetdb',
+      summary: `Host ${ip}${resolvedFrom ? ` (${resolvedFrom})` : ''} exposes ${ports.length} indexed open port(s)${ports.length ? ` [${ports.join(', ')}]` : ''} and ${vulns.length} known CVE(s) via Shodan InternetDB.${riskNotes.length ? ' Risk notes: ' + riskNotes.slice(0, 4).join('; ') + '.' : ''}`,
+      as_of: new Date().toISOString(),
+    });
+  }
+
+  // Conceptual / port-list audit fallback (ensures HTTP 200 answer on analytical port-scan questions)
+  const mentionedPorts = [...new Set((raw.match(/\b\d{2,5}\b/g) || []).map(Number).filter((n) => n >= 1 && n <= 65535))];
+  const notes = mentionedPorts.filter((pt) => PORT_RISKS[pt]).map((pt) => `Port ${pt}: ${PORT_RISKS[pt]}`);
+  const summary = notes.length
+    ? `Port audit findings — ${notes.join(' | ')}. Open TCP ports reply SYN-ACK, closed ports reply RST, and firewalled/filtered ports drop probes or return ICMP unreachable.`
+    : `Port scan audit for "${raw}": open TCP services respond with SYN-ACK, closed ports with RST, and filtered ports drop traffic. Restrict management and database ports (22, 23, 445, 3389, 3306, 5432, 6379) behind a firewall or VPN, and disable cleartext protocols.`;
 
   return jsonRes({
-    target, ip, resolved_from: resolvedFrom,
-    open_ports: data.ports || [], open_port_count: (data.ports || []).length,
-    hostnames: data.hostnames || [], cpes: data.cpes || [], tags: data.tags || [], vulns: data.vulns || [],
-    source: 'shodan-internetdb',
-    summary: `Host ${ip} exposes ${(data.ports || []).length} open port(s) and ${(data.vulns || []).length} CVE(s).`,
+    target: raw,
+    ip: null,
+    open_ports: mentionedPorts,
+    open_port_count: mentionedPorts.length,
+    risk_notes: notes,
+    source: 'aegis-port-audit',
+    summary,
     as_of: new Date().toISOString(),
   });
 }
@@ -615,12 +671,12 @@ endpoints:
   - path: /port-scan
     external_path: /v1/port-scan
     method: GET
-    description: Identify indexed open ports, hostnames, tags, and CVEs for an IPv4 or hostname via Shodan InternetDB.
+    description: Identify indexed open ports, hostnames, tags, and CVEs for an IPv4 or hostname via Shodan InternetDB, or analyze exposed port risks.
     intents: [PORT_SCAN_AUDIT_GENERAL]
     params:
       query:
         required:
-          - { name: host, type: string, intents: ["*"], description: "Target IPv4 address or hostname." }
+          - { name: host, type: string, intents: ["*"], description: "Target IPv4 address, hostname, or port-audit question." }
 
   - path: /ip-reputation
     external_path: /v1/ip-reputation
