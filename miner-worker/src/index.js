@@ -278,6 +278,7 @@ async function handleDns(p) {
     record_count: r.answers.length,
     records: r.answers.map((a) => a.data),
     resolver: r.resolver,
+    summary: `DNS ${recordType} lookup for ${name}: ${r.status === 0 && r.answers.length > 0 ? `found ${r.answers.length} record(s) (${r.answers.map((a) => a.data).slice(0, 3).join(', ')})` : `no records (status ${r.status})`}.`,
     as_of: new Date().toISOString(),
   });
 }

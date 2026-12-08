@@ -180,12 +180,22 @@ async function handleFxConvert(p) {
 }
 
 async function handleTvl(p) {
-  const protocol = String(p.protocol || p.name || 'aave').trim().toLowerCase().replace(/\s+/g, '-');
-  const tvl = await fetchJson(`https://api.llama.fi/tvl/${encodeURIComponent(protocol)}`);
-  const tvlUsd = roundNum(Number(tvl), 2);
+  const query = String(p.protocol_or_chain || p.protocol || p.chain || p.name || 'aave').trim();
+  const slug = query.toLowerCase().replace(/\s+/g, '-');
+  let tvlUsd = null;
+  try {
+    const tvl = await fetchJson(`https://api.llama.fi/tvl/${encodeURIComponent(slug)}`, {}, 5000);
+    if (typeof tvl === 'number' && Number.isFinite(tvl)) tvlUsd = roundNum(tvl, 2);
+  } catch { /* try chains list */ }
+  if (tvlUsd === null) {
+    const chains = await fetchJson('https://api.llama.fi/v2/chains', {}, 6000);
+    const hit = (Array.isArray(chains) ? chains : []).find((c) => String(c.name || '').toLowerCase() === query.toLowerCase() || String(c.gecko_id || '').toLowerCase() === slug);
+    if (hit && typeof hit.tvl === 'number') tvlUsd = roundNum(hit.tvl, 2);
+  }
+  if (tvlUsd === null) return jsonRes({ error: { code: 'TVL_NOT_FOUND', message: `No DeFiLlama TVL found for "${query}".` } }, 404);
   return jsonRes({
-    protocol, tvl_usd: tvlUsd, source: 'defillama',
-    summary: `Total Value Locked (TVL) for ${protocol} is $${tvlUsd.toLocaleString('en-US')} USD per DeFiLlama.`,
+    protocol_or_chain: query, protocol: slug, tvl_usd: tvlUsd, chain_tvl_usd: tvlUsd, source: 'defillama',
+    summary: `Total Value Locked (TVL) for ${query} is $${tvlUsd.toLocaleString('en-US')} USD per DeFiLlama.`,
     as_of: new Date().toISOString(),
   });
 }
@@ -361,11 +371,30 @@ async function handleStormAlert(p) {
 async function handleIpGeo(p) {
   const ip = String(p.ip || p.address || '').trim();
   if (!ip) return jsonRes({ error: { code: 'MISSING_IP', message: 'IP address required.' } }, 400);
-  const d = await fetchJson(`https://ipwho.is/${encodeURIComponent(ip)}`);
+  let country = null, region = null, city = null, isp = null, asn = null, latitude = null, longitude = null, source = 'geojs';
+  try {
+    const d = await fetchJson(`https://get.geojs.io/v1/ip/geo/${encodeURIComponent(ip)}.json`, {}, 5000);
+    country = d.country || null;
+    region = d.region || null;
+    city = d.city || null;
+    isp = d.organization_name || d.organization || null;
+    asn = d.asn || null;
+    latitude = d.latitude !== undefined ? Number(d.latitude) : null;
+    longitude = d.longitude !== undefined ? Number(d.longitude) : null;
+  } catch {
+    source = 'freeipapi';
+    const f = await fetchJson(`https://freeipapi.com/api/json/${encodeURIComponent(ip)}`, {}, 5000);
+    country = f.countryName || null;
+    region = f.regionName || null;
+    city = f.cityName || null;
+    isp = f.isp || f.asnOrganization || null;
+    asn = f.asn || null;
+    latitude = f.latitude ?? null;
+    longitude = f.longitude ?? null;
+  }
   return jsonRes({
-    ip, country: d.country, region: d.region, city: d.city, isp: d.connection?.isp, asn: d.connection?.asn,
-    latitude: d.latitude, longitude: d.longitude,
-    summary: `IP ${ip} geolocates to ${d.city}, ${d.region}, ${d.country} (ISP: ${d.connection?.isp || 'unknown'}, ASN: ${d.connection?.asn || 'n/a'}).`,
+    ip, country, region, city, isp, asn, latitude, longitude, source,
+    summary: `IP ${ip} geolocates to ${[city, region, country].filter(Boolean).join(', ') || 'Unknown'} (ISP: ${isp || 'unknown'}, ASN: ${asn || 'n/a'}).`,
     as_of: new Date().toISOString(),
   });
 }
@@ -463,8 +492,10 @@ async function handleNewsHeadlines(p) {
   const q = String(p.query || p.topic || 'technology').trim();
   const hn = await fetchJson(`https://hn.algolia.com/api/v1/search?query=${encodeURIComponent(q)}&tags=story&hitsPerPage=5`);
   const headlines = (hn?.hits || []).map((h) => ({ title: h.title, url: h.url || `https://news.ycombinator.com/item?id=${h.objectID}` }));
+  const urls = headlines.map((h) => h.url);
+  const topHeadline = headlines[0]?.title || `No headlines found for ${q}`;
   return jsonRes({
-    topic: q, headlines, count: headlines.length,
+    topic: q, window: 'recent', top_headline: topHeadline, urls, headlines, count: headlines.length,
     summary: headlines.map((h, i) => `${i + 1}. ${h.title}`).join(' | '),
     as_of: new Date().toISOString(),
   });
