@@ -17,35 +17,37 @@ const CHAINS = {
 const CHAIN_ALIASES = { eth: 'ethereum', mainnet: 'ethereum', arb: 'arbitrum', op: 'optimism', matic: 'polygon', pol: 'polygon', bnb: 'bsc', avax: 'avalanche' };
 
 const COINGECKO_IDS = {
-  BTC: 'bitcoin', BITCOIN: 'bitcoin', XBT: 'bitcoin',
-  ETH: 'ethereum', ETHEREUM: 'ethereum', WETH: 'weth',
-  SOL: 'solana', SOLANA: 'solana',
-  USDC: 'usd-coin', USDT: 'tether', DAI: 'dai',
-  BNB: 'binancecoin', BINANCE: 'binancecoin',
-  XRP: 'ripple', RIPPLE: 'ripple',
-  ADA: 'cardano', CARDANO: 'cardano',
-  DOGE: 'dogecoin', DOGECOIN: 'dogecoin',
-  TRX: 'tron', TRON: 'tron',
-  TON: 'the-open-network', TONCOIN: 'the-open-network',
-  SUI: 'sui', AVAX: 'avalanche-2', AVALANCHE: 'avalanche-2',
-  DOT: 'polkadot', POLKADOT: 'polkadot',
-  LINK: 'chainlink', CHAINLINK: 'chainlink',
-  UNI: 'uniswap', UNISWAP: 'uniswap',
-  AAVE: 'aave', MKR: 'maker', LDO: 'lido-dao',
-  MATIC: 'polygon-ecosystem-token', POL: 'polygon-ecosystem-token', POLYGON: 'polygon-ecosystem-token',
-  ARB: 'arbitrum', ARBITRUM: 'arbitrum',
-  OP: 'optimism', OPTIMISM: 'optimism',
-  LTC: 'litecoin', LITECOIN: 'litecoin',
-  BCH: 'bitcoin-cash', ATOM: 'cosmos', COSMOS: 'cosmos',
-  NEAR: 'near', APT: 'aptos', FIL: 'filecoin', ICP: 'internet-computer',
-  SHIB: 'shiba-inu', PEPE: 'pepe', BONK: 'bonk',
+  BTC: 'bitcoin', XBT: 'bitcoin', ETH: 'ethereum', WETH: 'weth', SOL: 'solana',
+  USDC: 'usd-coin', USDT: 'tether', DAI: 'dai', BNB: 'binancecoin', XRP: 'ripple',
+  ADA: 'cardano', DOGE: 'dogecoin', TRX: 'tron', TON: 'the-open-network', SUI: 'sui',
+  AVAX: 'avalanche-2', DOT: 'polkadot', LINK: 'chainlink', UNI: 'uniswap', AAVE: 'aave',
+  MKR: 'maker', LDO: 'lido-dao', MATIC: 'polygon-ecosystem-token', POL: 'polygon-ecosystem-token',
+  ARB: 'arbitrum', OP: 'optimism', LTC: 'litecoin', BCH: 'bitcoin-cash', ETC: 'ethereum-classic',
+  WBTC: 'wrapped-bitcoin', STETH: 'staked-ether', XAUT: 'tether-gold', PAXG: 'pax-gold',
+  ATOM: 'cosmos', NEAR: 'near', APT: 'aptos', FIL: 'filecoin', ICP: 'internet-computer',
+  XLM: 'stellar', XMR: 'monero', HBAR: 'hedera-hashgraph', VET: 'vechain', ALGO: 'algorand',
+  CRO: 'crypto-com-chain', KAS: 'kaspa', STX: 'blockstack', IMX: 'immutable-x', MNT: 'mantle',
+  TAO: 'bittensor', RENDER: 'render-token', FET: 'fetch-ai', INJ: 'injective-protocol',
+  SEI: 'sei-network', TIA: 'celestia', JUP: 'jupiter-exchange-solana', ENA: 'ethena',
+  ONDO: 'ondo-finance', PENDLE: 'pendle', CRV: 'curve-dao-token', COMP: 'compound-governance-token',
+  GRT: 'the-graph', ZEC: 'zcash', XTZ: 'tezos', EOS: 'eos', FLOW: 'flow', WLD: 'worldcoin-wld',
+  SHIB: 'shiba-inu', PEPE: 'pepe', BONK: 'bonk', WIF: 'dogwifcoin', FLOKI: 'floki',
 };
 
 const NAME_TO_TICKER = {
-  BITCOIN: 'BTC', ETHEREUM: 'ETH', SOLANA: 'SOL', RIPPLE: 'XRP', CARDANO: 'ADA',
-  DOGECOIN: 'DOGE', TRON: 'TRX', TONCOIN: 'TON', AVALANCHE: 'AVAX', POLKADOT: 'DOT',
-  CHAINLINK: 'LINK', UNISWAP: 'UNI', POLYGON: 'POL', ARBITRUM: 'ARB', OPTIMISM: 'OP',
-  LITECOIN: 'LTC', COSMOS: 'ATOM', BINANCE: 'BNB', TETHER: 'USDT',
+  'BITCOIN': 'BTC', 'BITCOIN CASH': 'BCH', 'WRAPPED BITCOIN': 'WBTC',
+  'ETHEREUM': 'ETH', 'ETHEREUM CLASSIC': 'ETC', 'WRAPPED ETHER': 'WETH', 'LIDO STAKED ETHER': 'STETH',
+  'SOLANA': 'SOL', 'BINANCE COIN': 'BNB', 'RIPPLE': 'XRP', 'CARDANO': 'ADA',
+  'DOGECOIN': 'DOGE', 'TRON': 'TRX', 'TONCOIN': 'TON', 'THE OPEN NETWORK': 'TON',
+  'AVALANCHE': 'AVAX', 'POLKADOT': 'DOT', 'CHAINLINK': 'LINK', 'UNISWAP': 'UNI',
+  'POLYGON': 'POL', 'ARBITRUM': 'ARB', 'OPTIMISM': 'OP', 'LITECOIN': 'LTC',
+  'COSMOS': 'ATOM', 'TETHER': 'USDT', 'TETHER GOLD': 'XAUT', 'PAX GOLD': 'PAXG',
+  'USD COIN': 'USDC', 'SHIBA INU': 'SHIB', 'STELLAR': 'XLM', 'MONERO': 'XMR',
+  'HEDERA': 'HBAR', 'HEDERA HASHGRAPH': 'HBAR', 'VECHAIN': 'VET', 'ALGORAND': 'ALGO',
+  'INTERNET COMPUTER': 'ICP', 'NEAR PROTOCOL': 'NEAR', 'FILECOIN': 'FIL', 'APTOS': 'APT',
+  'BITTENSOR': 'TAO', 'CELESTIA': 'TIA', 'INJECTIVE': 'INJ', 'RENDER': 'RENDER',
+  'ZCASH': 'ZEC', 'TEZOS': 'XTZ', 'MAKER': 'MKR', 'LIDO': 'LDO', 'CURVE': 'CRV',
+  'DOGWIFHAT': 'WIF', 'WORLDCOIN': 'WLD', 'KASPA': 'KAS', 'STACKS': 'STX',
 };
 
 const ERC20_ETH = {
@@ -166,11 +168,15 @@ async function geocode(loc) {
 async function handleCryptoPrice(p) {
   const rawInput = String(p.symbol || p.coin || p.token || p.asset || p.ticker || p.currency || p.id || p.query || '').trim();
   if (!rawInput) return jsonRes({ error: { code: 'MISSING_SYMBOL', message: 'Cryptocurrency symbol required.' } }, 400);
-  // Extract ticker from "Ethereum (ETH)" or "BTC/USD" or "BTC-USD" or plain "BTC"/"ethereum"
+
+  // 1. Check parenthesized ticker e.g. "Bitcoin Cash (BCH)" -> BCH
   const parenMatch = rawInput.match(/\(([A-Za-z0-9]{2,10})\)/);
-  const cleaned = (parenMatch ? parenMatch[1] : rawInput).split(/[\/\-_\s]+/)[0].toUpperCase();
-  const sym = NAME_TO_TICKER[cleaned] || cleaned;
-  const cgId = COINGECKO_IDS[sym] || COINGECKO_IDS[cleaned] || cleaned.toLowerCase();
+  // 2. Strip pair suffixes like "/USD", "-USD", "USDT" without breaking multi-word names like "Bitcoin Cash"
+  const normalizedFull = rawInput.replace(/\s*\([^)]*\)\s*/g, '').replace(/[\/\-](USD|USDT|USDC)$/i, '').replace(/[-_]+/g, ' ').trim().toUpperCase();
+  let sym = parenMatch
+    ? parenMatch[1].toUpperCase()
+    : (NAME_TO_TICKER[normalizedFull] || normalizedFull.replace(/\s+/g, ''));
+  let cgId = COINGECKO_IDS[sym] || normalizedFull.toLowerCase().replace(/\s+/g, '-');
 
   const [cbPrice, dlPrice] = await Promise.all([
     fetchJson(`https://api.coinbase.com/v2/prices/${encodeURIComponent(sym)}-USD/spot`, {}, 4000)
@@ -181,14 +187,33 @@ async function handleCryptoPrice(p) {
       .catch(() => NaN),
   ]);
 
-  const valid = [cbPrice, dlPrice].filter((v) => Number.isFinite(v) && v > 0);
+  let valid = [cbPrice, dlPrice].filter((v) => Number.isFinite(v) && v > 0);
   let price = null;
   let source = 'coinbase+defillama';
   if (valid.length === 2) {
-    price = (valid[0] + valid[1]) / 2;
+    // Only average if both sources agree within 5%; otherwise prefer DeFiLlama (CoinGecko-indexed)
+    price = Math.abs(valid[0] - valid[1]) / valid[1] <= 0.05 ? (valid[0] + valid[1]) / 2 : valid[1];
   } else if (valid.length === 1) {
     price = valid[0];
     source = Number.isFinite(cbPrice) && cbPrice > 0 ? 'coinbase' : 'defillama';
+  }
+
+  // Fallback: resolve unknown ticker/name via CoinGecko search -> DeFiLlama
+  if (!price) {
+    try {
+      const s = await fetchJson(`https://api.coingecko.com/api/v3/search?query=${encodeURIComponent(rawInput)}`, {}, 4000);
+      const hit = s?.coins?.[0];
+      if (hit?.id) {
+        cgId = hit.id;
+        sym = String(hit.symbol || sym).toUpperCase();
+        const dl2 = await fetchJson(`https://coins.llama.fi/prices/current/coingecko:${encodeURIComponent(cgId)}`, {}, 4000);
+        const p2 = Number(dl2?.coins?.[`coingecko:${cgId}`]?.price);
+        if (Number.isFinite(p2) && p2 > 0) {
+          price = p2;
+          source = 'defillama-cgsearch';
+        }
+      }
+    } catch { /* ignore */ }
   }
 
   if (!price) return jsonRes({ error: { code: 'SYMBOL_NOT_FOUND', message: `No USD price found for ${sym}` } }, 404);
@@ -738,7 +763,7 @@ async function handleNewsHeadlines(p) {
 }
 
 const ENDPOINT_DEFS = [
-  { path: '/crypto-price', intent: 'CRYPTO_PRICE_USD', desc: 'Live USD spot price for any cryptocurrency symbol.', req: [['symbol', 'Ticker symbol e.g. BTC, ETH, SOL']] },
+  { path: '/crypto-price', intent: 'CRYPTO_PRICE_USD', desc: 'Live multi-source USD spot price for any cryptocurrency ticker or name (Coinbase + DeFiLlama + CoinGecko search).', req: [['symbol', 'Ticker symbol or full name e.g. BTC, ETH, BCH, SOL']] },
   { path: '/fx-eur', intent: 'FX_NOW_EUR', desc: 'Current USD to EUR ECB reference exchange rate.', req: [] },
   { path: '/fx-cad', intent: 'FX_NOW_CAD', desc: 'Current USD to CAD ECB reference exchange rate.', req: [] },
   { path: '/fx-sek', intent: 'FX_NOW_SEK', desc: 'Current USD to SEK ECB reference exchange rate.', req: [] },
