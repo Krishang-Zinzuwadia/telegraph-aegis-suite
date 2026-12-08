@@ -711,7 +711,7 @@ kind: miner
 slug: aegis-signal-miner
 protocol: generic
 name: Aegis Signal — DNS, Email Auth, Malware & Threat Intelligence Miner
-description: Focused Cloudflare Workers security provider serving 5 canonical Telegraph intents (DNS, Email SPF/DMARC, Malware Hash, Port Audit, IP Reputation).
+description: Focused Cloudflare Workers security provider serving 4 canonical Telegraph intents (DNS, Email SPF/DKIM/DMARC, Malware Hash, IP Reputation).
 base_url: ${origin}
 
 auth:
@@ -741,7 +741,7 @@ endpoints:
   - path: /email-security
     external_path: /v1/email-security
     method: GET
-    description: Check email domain DNS status (MX/TXT) and SPF/DMARC records.
+    description: Check email domain DNS status (MX/TXT) and SPF/DKIM/DMARC records.
     intents: [EMAIL_SECURITY_GENERAL]
     params:
       query:
@@ -752,27 +752,17 @@ endpoints:
   - path: /malware
     external_path: /v1/malware
     method: GET
-    description: Check a hex MD5/SHA-1/SHA-256 hash against MalwareBazaar and EICAR signatures.
+    description: Check a hex MD5/SHA-1/SHA-256 hash against MalwareBazaar, URLhaus, and EICAR signatures.
     intents: [MALWARE_DETECTION_HASH]
     params:
       query:
         required:
           - { name: indicator, type: string, intents: ["*"], description: "Hex file hash." }
 
-  - path: /port-scan
-    external_path: /v1/port-scan
-    method: GET
-    description: Identify indexed open ports, hostnames, tags, and CVEs for an IPv4 or hostname via Shodan InternetDB, or analyze exposed port risks.
-    intents: [PORT_SCAN_AUDIT_GENERAL]
-    params:
-      query:
-        required:
-          - { name: host, type: string, intents: ["*"], description: "Target IPv4 address, hostname, or port-audit question." }
-
   - path: /ip-reputation
     external_path: /v1/ip-reputation
     method: GET
-    description: Assess IPv4 threat reputation across Spamhaus ZEN, Barracuda BRBL, and Shodan InternetDB.
+    description: Assess IPv4 threat reputation across Spamhaus ZEN, Barracuda BRBL, Shodan InternetDB, and ISP/ASN enrichment.
     intents: [THREAT_IP_REPUTATION_GENERAL]
     params:
       query:
@@ -792,6 +782,10 @@ intent_mapping:
     endpoint: /malware
     input: { indicator: { from: indicator } }
     output: { malicious: { path: malicious } }
+  THREAT_IP_REPUTATION_GENERAL:
+    endpoint: /ip-reputation
+    input: { ip: { from: ip } }
+    output: { verdict: { path: verdict }, risk_score: { path: risk_score }, malicious: { path: malicious } }
 
 semantics:
   signal_mapping:
@@ -801,7 +795,6 @@ semantics:
     - DNS_RECORD_LOOKUP_GENERAL
     - EMAIL_SECURITY_GENERAL
     - MALWARE_DETECTION_HASH
-    - PORT_SCAN_AUDIT_GENERAL
     - THREAT_IP_REPUTATION_GENERAL
 `;
 }
