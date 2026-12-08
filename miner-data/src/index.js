@@ -17,11 +17,35 @@ const CHAINS = {
 const CHAIN_ALIASES = { eth: 'ethereum', mainnet: 'ethereum', arb: 'arbitrum', op: 'optimism', matic: 'polygon', pol: 'polygon', bnb: 'bsc', avax: 'avalanche' };
 
 const COINGECKO_IDS = {
-  BTC: 'bitcoin', BITCOIN: 'bitcoin', ETH: 'ethereum', ETHEREUM: 'ethereum',
-  SOL: 'solana', SOLANA: 'solana', USDC: 'usd-coin', USDT: 'tether',
-  BNB: 'binancecoin', XRP: 'ripple', ADA: 'cardano', DOGE: 'dogecoin',
-  AVAX: 'avalanche-2', LINK: 'chainlink', UNI: 'uniswap', AAVE: 'aave',
-  MATIC: 'polygon-ecosystem-token', POL: 'polygon-ecosystem-token', ARB: 'arbitrum', OP: 'optimism',
+  BTC: 'bitcoin', BITCOIN: 'bitcoin', XBT: 'bitcoin',
+  ETH: 'ethereum', ETHEREUM: 'ethereum', WETH: 'weth',
+  SOL: 'solana', SOLANA: 'solana',
+  USDC: 'usd-coin', USDT: 'tether', DAI: 'dai',
+  BNB: 'binancecoin', BINANCE: 'binancecoin',
+  XRP: 'ripple', RIPPLE: 'ripple',
+  ADA: 'cardano', CARDANO: 'cardano',
+  DOGE: 'dogecoin', DOGECOIN: 'dogecoin',
+  TRX: 'tron', TRON: 'tron',
+  TON: 'the-open-network', TONCOIN: 'the-open-network',
+  SUI: 'sui', AVAX: 'avalanche-2', AVALANCHE: 'avalanche-2',
+  DOT: 'polkadot', POLKADOT: 'polkadot',
+  LINK: 'chainlink', CHAINLINK: 'chainlink',
+  UNI: 'uniswap', UNISWAP: 'uniswap',
+  AAVE: 'aave', MKR: 'maker', LDO: 'lido-dao',
+  MATIC: 'polygon-ecosystem-token', POL: 'polygon-ecosystem-token', POLYGON: 'polygon-ecosystem-token',
+  ARB: 'arbitrum', ARBITRUM: 'arbitrum',
+  OP: 'optimism', OPTIMISM: 'optimism',
+  LTC: 'litecoin', LITECOIN: 'litecoin',
+  BCH: 'bitcoin-cash', ATOM: 'cosmos', COSMOS: 'cosmos',
+  NEAR: 'near', APT: 'aptos', FIL: 'filecoin', ICP: 'internet-computer',
+  SHIB: 'shiba-inu', PEPE: 'pepe', BONK: 'bonk',
+};
+
+const NAME_TO_TICKER = {
+  BITCOIN: 'BTC', ETHEREUM: 'ETH', SOLANA: 'SOL', RIPPLE: 'XRP', CARDANO: 'ADA',
+  DOGECOIN: 'DOGE', TRON: 'TRX', TONCOIN: 'TON', AVALANCHE: 'AVAX', POLKADOT: 'DOT',
+  CHAINLINK: 'LINK', UNISWAP: 'UNI', POLYGON: 'POL', ARBITRUM: 'ARB', OPTIMISM: 'OP',
+  LITECOIN: 'LTC', COSMOS: 'ATOM', BINANCE: 'BNB', TETHER: 'USDT',
 };
 
 const ERC20_ETH = {
@@ -140,23 +164,38 @@ async function geocode(loc) {
 // --- 30 Intent Handlers ---
 
 async function handleCryptoPrice(p) {
-  const sym = String(p.symbol || p.coin || p.token || 'BTC').trim().toUpperCase();
-  const cgId = COINGECKO_IDS[sym] || sym.toLowerCase();
+  const rawInput = String(p.symbol || p.coin || p.token || p.asset || p.ticker || p.currency || p.id || p.query || '').trim();
+  if (!rawInput) return jsonRes({ error: { code: 'MISSING_SYMBOL', message: 'Cryptocurrency symbol required.' } }, 400);
+  // Extract ticker from "Ethereum (ETH)" or "BTC/USD" or "BTC-USD" or plain "BTC"/"ethereum"
+  const parenMatch = rawInput.match(/\(([A-Za-z0-9]{2,10})\)/);
+  const cleaned = (parenMatch ? parenMatch[1] : rawInput).split(/[\/\-_\s]+/)[0].toUpperCase();
+  const sym = NAME_TO_TICKER[cleaned] || cleaned;
+  const cgId = COINGECKO_IDS[sym] || COINGECKO_IDS[cleaned] || cleaned.toLowerCase();
+
+  const [cbPrice, dlPrice] = await Promise.all([
+    fetchJson(`https://api.coinbase.com/v2/prices/${encodeURIComponent(sym)}-USD/spot`, {}, 4000)
+      .then((cb) => Number(cb?.data?.amount))
+      .catch(() => NaN),
+    fetchJson(`https://coins.llama.fi/prices/current/coingecko:${encodeURIComponent(cgId)}`, {}, 4000)
+      .then((dl) => Number(dl?.coins?.[`coingecko:${cgId}`]?.price))
+      .catch(() => NaN),
+  ]);
+
+  const valid = [cbPrice, dlPrice].filter((v) => Number.isFinite(v) && v > 0);
   let price = null;
-  let source = 'coinbase';
-  try {
-    const cb = await fetchJson(`https://api.coinbase.com/v2/prices/${encodeURIComponent(sym)}-USD/spot`, {}, 5000);
-    price = Number(cb?.data?.amount);
-  } catch { /* fallback */ }
-  if (!Number.isFinite(price) || price <= 0) {
-    source = 'defillama';
-    const dl = await fetchJson(`https://coins.llama.fi/prices/current/coingecko:${encodeURIComponent(cgId)}`, {}, 5000);
-    price = dl?.coins?.[`coingecko:${cgId}`]?.price ?? null;
+  let source = 'coinbase+defillama';
+  if (valid.length === 2) {
+    price = (valid[0] + valid[1]) / 2;
+  } else if (valid.length === 1) {
+    price = valid[0];
+    source = Number.isFinite(cbPrice) && cbPrice > 0 ? 'coinbase' : 'defillama';
   }
+
   if (!price) return jsonRes({ error: { code: 'SYMBOL_NOT_FOUND', message: `No USD price found for ${sym}` } }, 404);
+  const formatted = price < 0.01 ? Number(price.toPrecision(6)) : roundNum(price, 4);
   return jsonRes({
-    symbol: sym, price_usd: roundNum(price, 4), source,
-    summary: `The current live spot price of ${sym} is $${roundNum(price, 4)} USD (source: ${source}).`,
+    symbol: sym, price_usd: formatted, source,
+    summary: `The current live spot price of ${sym} is $${formatted} USD (source: ${source}).`,
     as_of: new Date().toISOString(),
   });
 }
@@ -776,6 +815,28 @@ endpoints:
 ${endpointsYaml}
 
 intent_mapping:
+  CRYPTO_PRICE_USD:
+    endpoint: /crypto-price
+    input:
+      symbol: { from: symbol, how: "Uppercase ticker symbol, e.g. BTC, ETH, SOL, LINK, PEPE." }
+    output:
+      price_usd: { path: price_usd }
+
+  FX_NOW_EUR:
+    endpoint: /fx-eur
+    output:
+      rate: { path: rate }
+
+  FX_NOW_CAD:
+    endpoint: /fx-cad
+    output:
+      rate: { path: rate }
+
+  FX_NOW_SEK:
+    endpoint: /fx-sek
+    output:
+      rate: { path: rate }
+
   CURRENCY_EXCHANGE_CONVERT:
     endpoint: /fx-convert
     input:
@@ -784,6 +845,35 @@ intent_mapping:
       amount: { from: amount, how: "Numeric amount to convert." }
     output:
       converted_amount: { path: converted_amount }
+
+  TVL_LOOKUP_GENERAL:
+    endpoint: /tvl
+    input:
+      protocol: { from: protocol, how: "DeFi protocol or chain name, e.g. aave, lido, Ethereum." }
+    output:
+      tvl_usd: { path: tvl_usd }
+
+  TOKEN_TOTAL_SUPPLY_VERIFY_GENERAL:
+    endpoint: /token-supply
+    input:
+      token: { from: token, how: "Uppercase token symbol, e.g. USDC, USDT, DAI, LINK." }
+    output:
+      total_supply: { path: total_supply }
+
+  AIR_QUALITY_INDEX_GENERAL:
+    endpoint: /aqi
+    input:
+      location: { from: location, how: "City name, e.g. Delhi, London, Tokyo." }
+    output:
+      us_aqi: { path: us_aqi }
+
+  NEWS_HEADLINES_GENERAL:
+    endpoint: /headlines
+    input:
+      query: { from: query, how: "Topic keyword or 'top' for breaking global headlines." }
+    output:
+      top_headline: { path: top_headline }
+      urls: { path: urls }
 
 semantics:
   signal_mapping:

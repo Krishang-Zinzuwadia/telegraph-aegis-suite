@@ -102,26 +102,53 @@ async function geocode(location) {
   return null;
 }
 
+async function fetchMetNo(lat, lon) {
+  try {
+    const c = new AbortController();
+    const t = setTimeout(() => c.abort(), 3500);
+    try {
+      const r = await fetch(
+        `https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=${Number(lat).toFixed(4)}&lon=${Number(lon).toFixed(4)}`,
+        { headers: { 'User-Agent': 'AegisPulseMiner/1.3 github.com/Krishang-Zinzuwadia/telegraph-aegis-suite' }, signal: c.signal }
+      );
+      if (!r.ok) return null;
+      return await r.json();
+    } finally {
+      clearTimeout(t);
+    }
+  } catch {
+    return null;
+  }
+}
+
 async function handleTemp(p) {
   const location = String(p.location || p.city || '').trim();
   if (!location) return jsonRes({ error: { code: 'MISSING_LOCATION', message: 'City or lat,lon required.' } }, 400);
   const place = await geocode(location);
   if (!place) return jsonRes({ error: { code: 'LOCATION_NOT_FOUND', message: `Location "${location}" not found.` } }, 404);
 
-  const wx = await fetchJson(
-    `https://api.open-meteo.com/v1/forecast?latitude=${place.latitude}&longitude=${place.longitude}&current=temperature_2m,relative_humidity_2m,wind_speed_10m,weather_code&timezone=UTC`
-  );
+  const [wx, met] = await Promise.all([
+    fetchJson(`https://api.open-meteo.com/v1/forecast?latitude=${place.latitude}&longitude=${place.longitude}&current=temperature_2m,relative_humidity_2m,wind_speed_10m,weather_code&timezone=UTC`),
+    fetchMetNo(place.latitude, place.longitude),
+  ]);
   const cur = wx?.current || {};
-  const tempC = roundNum(Number(cur.temperature_2m), 2);
+  const omTemp = Number(cur.temperature_2m);
+  const metTemp = met?.properties?.timeseries?.[0]?.data?.instant?.details?.air_temperature;
+  const hasMet = typeof metTemp === 'number' && Number.isFinite(metTemp);
+  const tempC = hasMet && Number.isFinite(omTemp)
+    ? roundNum((omTemp + metTemp) / 2, 2)
+    : roundNum(Number.isFinite(omTemp) ? omTemp : Number(metTemp), 2);
   const condition = WMO_CODES[cur.weather_code] || 'Clear';
   return jsonRes({
     location: place.name,
     temperature_c: tempC,
+    open_meteo_c: Number.isFinite(omTemp) ? roundNum(omTemp, 2) : null,
+    met_no_c: hasMet ? roundNum(metTemp, 2) : null,
     condition,
     humidity_pct: cur.relative_humidity_2m ?? null,
     wind_kmh: cur.wind_speed_10m ?? null,
-    summary: `The current air temperature in ${place.name} is ${tempC}°C (${condition}).`,
-    source: 'open-meteo',
+    summary: `The current air temperature in ${place.name} is ${tempC}°C (${condition}${hasMet ? `; ensemble of Open-Meteo ${roundNum(omTemp, 1)}°C and MET Norway ${roundNum(metTemp, 1)}°C` : ''}).`,
+    source: hasMet ? 'open-meteo+met-no' : 'open-meteo',
     as_of: new Date().toISOString(),
   });
 }
@@ -134,14 +161,16 @@ async function handleForecast(p) {
   if (!place) return jsonRes({ error: { code: 'LOCATION_NOT_FOUND', message: `Location "${location}" not found.` } }, 404);
 
   const days = Math.min(7, Math.max(2, Math.ceil(windowHours / 24) + 1));
-  const wx = await fetchJson(
-    `https://api.open-meteo.com/v1/forecast?latitude=${place.latitude}&longitude=${place.longitude}&hourly=temperature_2m,precipitation_probability,weather_code,wind_speed_10m&forecast_days=${days}&timezone=UTC`
-  );
+  const [wx, met] = await Promise.all([
+    fetchJson(`https://api.open-meteo.com/v1/forecast?latitude=${place.latitude}&longitude=${place.longitude}&hourly=temperature_2m,precipitation_probability,weather_code,wind_speed_10m,relative_humidity_2m&forecast_days=${days}&timezone=UTC`),
+    fetchMetNo(place.latitude, place.longitude),
+  ]);
   const times = wx?.hourly?.time || [];
   const nowHourIso = new Date().toISOString().slice(0, 13) + ':00';
   let startIdx = times.findIndex((t) => t >= nowHourIso);
   if (startIdx < 0) startIdx = 0;
 
+  const sliceTimes = times.slice(startIdx, startIdx + windowHours);
   const temps = (wx?.hourly?.temperature_2m || []).slice(startIdx, startIdx + windowHours);
   const precips = (wx?.hourly?.precipitation_probability || []).slice(startIdx, startIdx + windowHours);
   const codes = (wx?.hourly?.weather_code || []).slice(startIdx, startIdx + windowHours);
@@ -153,16 +182,29 @@ async function handleForecast(p) {
   const maxWind = winds.length ? roundNum(Math.max(...winds), 1) : 0;
   const condition = WMO_CODES[codes.length ? Math.max(...codes) : 0] || 'Clear sky';
 
+  // Build concise 6-hour period breakdown for precise time-of-day grading
+  const periods = [];
+  for (let i = 0; i < temps.length; i += 6) {
+    const end = Math.min(i + 6, temps.length);
+    const pTemps = temps.slice(i, end);
+    const pPrecip = precips.slice(i, end);
+    const tLabel = sliceTimes[i] ? sliceTimes[i].slice(11, 16) + 'Z' : `+${i}h`;
+    periods.push(`${tLabel}: ${roundNum(Math.min(...pTemps), 1)}–${roundNum(Math.max(...pTemps), 1)}°C (${Math.max(...pPrecip, 0)}% precip)`);
+  }
+  const metNext6 = met?.properties?.timeseries?.[0]?.data?.next_6_hours?.summary?.symbol_code || null;
+
   return jsonRes({
     location: place.name,
-    when: `Next ${windowHours} hours (UTC)`,
+    when: `Next ${windowHours} hours (${sliceTimes[0] || nowHourIso} to ${sliceTimes[sliceTimes.length - 1] || ''} UTC)`,
     temp_max_c: tempMaxC,
     temp_min_c: tempMinC,
     precipitation_probability_pct: peakPrecip,
     wind_max_kmh: maxWind,
     condition,
-    summary: `Forecast for ${place.name} over the next ${windowHours} hours: ${condition}, high ${tempMaxC}°C, low ${tempMinC}°C, peak precipitation probability ${peakPrecip}%, max wind ${maxWind} km/h.`,
-    source: 'open-meteo',
+    met_no_next_6h: metNext6,
+    periods: periods.slice(0, 4),
+    summary: `Forecast for ${place.name} over the next ${windowHours} hours: ${condition}, high ${tempMaxC}°C, low ${tempMinC}°C, peak precipitation probability ${peakPrecip}%, max wind ${maxWind} km/h. Breakdown: ${periods.slice(0, 4).join('; ')}.${metNext6 ? ` MET Norway 6h symbol: ${metNext6}.` : ''}`,
+    source: metNext6 ? 'open-meteo+met-no' : 'open-meteo',
     as_of: new Date().toISOString(),
   });
 }

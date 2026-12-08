@@ -173,7 +173,9 @@ async function handleApiHealth(p) {
 }
 
 async function handleCve(p) {
-  const id = String(p.cve_id || p.cve || p.id || '').trim().toUpperCase();
+  const raw = String(p.cve_id || p.cve || p.id || p.query || '').trim().toUpperCase();
+  const cveMatch = raw.match(/CVE-\d{4}-\d{4,7}/);
+  const id = cveMatch ? cveMatch[0] : raw;
   if (!CVE_RE.test(id)) return jsonRes({ error: { code: 'INVALID_CVE_ID', message: 'Expected CVE-YYYY-NNNNN.' } }, 400);
 
   try {
@@ -182,17 +184,21 @@ async function handleCve(p) {
     if (c) {
       const m = c.metrics?.cvssMetricV31?.[0] || c.metrics?.cvssMetricV30?.[0] || c.metrics?.cvssMetricV40?.[0] || c.metrics?.cvssMetricV2?.[0];
       const score = m?.cvssData?.baseScore ?? null;
+      const vector = m?.cvssData?.vectorString || null;
       const severity = (m?.cvssData?.baseSeverity || m?.baseSeverity || 'UNKNOWN').toUpperCase();
       const desc = (c.descriptions || []).find((d) => d.lang === 'en')?.value || '';
       const published = c.published ? String(c.published).slice(0, 10) : null;
+      const cwe = c.weaknesses?.[0]?.description?.find((d) => d.lang === 'en')?.value || null;
       return jsonRes({
         cve_id: c.id,
         cvss_score: score,
+        cvss_vector: vector,
         severity,
+        cwe,
         description: desc,
         published,
         references: (c.references || []).map((r) => r.url).filter(Boolean).slice(0, 10),
-        summary: `${c.id} has a CVSS base score of ${score} (${severity}), published ${published}. ${desc.slice(0, 220)}`,
+        summary: `${c.id} has a CVSS base score of ${score} (${severity}${vector ? `, ${vector}` : ''}${cwe ? `, ${cwe}` : ''}), published ${published}. ${desc.slice(0, 260)}`,
         source: 'nvd-api-v2',
         as_of: new Date().toISOString(),
       });
@@ -203,21 +209,28 @@ async function handleCve(p) {
   const cna = mitre?.containers?.cna || {};
   const allM = [...(cna.metrics || []), ...(mitre?.containers?.adp || []).flatMap((a) => a.metrics || [])];
   let score = null;
+  let vector = null;
   let severity = 'UNKNOWN';
   for (const m of allM) {
     const cvss = m.cvssV3_1 || m.cvssV3_0 || m.cvssV4_0 || m.cvssV2_0;
-    if (cvss?.baseScore !== undefined) { score = cvss.baseScore; severity = (cvss.baseSeverity || 'UNKNOWN').toUpperCase(); break; }
+    if (cvss?.baseScore !== undefined) {
+      score = cvss.baseScore;
+      vector = cvss.vectorString || null;
+      severity = (cvss.baseSeverity || 'UNKNOWN').toUpperCase();
+      break;
+    }
   }
   const desc = (cna.descriptions || []).find((d) => d.lang?.startsWith('en'))?.value || '';
   const published = mitre?.cveMetadata?.datePublished ? String(mitre.cveMetadata.datePublished).slice(0, 10) : null;
   return jsonRes({
     cve_id: mitre?.cveMetadata?.cveId || id,
     cvss_score: score,
+    cvss_vector: vector,
     severity,
     description: desc,
     published,
     references: (cna.references || []).map((r) => r.url).filter(Boolean).slice(0, 10),
-    summary: `${id} has a CVSS base score of ${score} (${severity}), published ${published}. ${desc.slice(0, 220)}`,
+    summary: `${id} has a CVSS base score of ${score} (${severity}${vector ? `, ${vector}` : ''}), published ${published}. ${desc.slice(0, 260)}`,
     source: 'mitre-cveawg',
     as_of: new Date().toISOString(),
   });
