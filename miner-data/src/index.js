@@ -796,7 +796,6 @@ const ENDPOINT_DEFS = [
 ];
 
 const ACTIVE_DATA_INTENTS = new Set([
-  'CRYPTO_PRICE_USD',
   'FX_NOW_EUR',
   'FX_NOW_CAD',
   'FX_NOW_SEK',
@@ -840,13 +839,6 @@ endpoints:
 ${endpointsYaml}
 
 intent_mapping:
-  CRYPTO_PRICE_USD:
-    endpoint: /crypto-price
-    input:
-      symbol: { from: symbol, how: "Uppercase ticker symbol, e.g. BTC, ETH, SOL, LINK, PEPE." }
-    output:
-      price_usd: { path: price_usd }
-
   FX_NOW_EUR:
     endpoint: /fx-eur
     output:

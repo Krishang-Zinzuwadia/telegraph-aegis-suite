@@ -711,7 +711,7 @@ kind: miner
 slug: aegis-signal-miner
 protocol: generic
 name: Aegis Signal — DNS, Email Auth, Malware & Threat Intelligence Miner
-description: Focused Cloudflare Workers security provider serving 4 canonical Telegraph intents (DNS, Email SPF/DKIM/DMARC, Malware Hash, IP Reputation).
+description: Focused Cloudflare Workers security provider serving 3 proven canonical Telegraph intents (DNS, Email SPF/DKIM/DMARC, Malware Hash).
 base_url: ${origin}
 
 auth:
@@ -759,16 +759,6 @@ endpoints:
         required:
           - { name: indicator, type: string, intents: ["*"], description: "Hex file hash." }
 
-  - path: /ip-reputation
-    external_path: /v1/ip-reputation
-    method: GET
-    description: Assess IPv4 threat reputation across Spamhaus ZEN, Barracuda BRBL, Shodan InternetDB, and ISP/ASN enrichment.
-    intents: [THREAT_IP_REPUTATION_GENERAL]
-    params:
-      query:
-        required:
-          - { name: ip, type: string, intents: ["*"], description: "Target IPv4 address or hostname." }
-
 intent_mapping:
   DNS_RECORD_LOOKUP_GENERAL:
     endpoint: /dns
@@ -782,10 +772,6 @@ intent_mapping:
     endpoint: /malware
     input: { indicator: { from: indicator } }
     output: { malicious: { path: malicious } }
-  THREAT_IP_REPUTATION_GENERAL:
-    endpoint: /ip-reputation
-    input: { ip: { from: ip } }
-    output: { verdict: { path: verdict }, risk_score: { path: risk_score }, malicious: { path: malicious } }
 
 semantics:
   signal_mapping:
@@ -795,7 +781,6 @@ semantics:
     - DNS_RECORD_LOOKUP_GENERAL
     - EMAIL_SECURITY_GENERAL
     - MALWARE_DETECTION_HASH
-    - THREAT_IP_REPUTATION_GENERAL
 `;
 }
 
